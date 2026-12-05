@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { BankMovement } from "./types.js";
 import { MOVEMENT_SOURCE } from "./types.js";
-import { DebugLog, deduplicateMovements } from "./utils.js";
+import { DebugLog, deduplicateMovements, normalizeDate } from "./utils.js";
 
 // ─── DebugLog ────────────────────────────────────────────────────
 
@@ -116,5 +116,29 @@ describe("deduplicateMovements", () => {
     const b = movement({ description: "B", balance: 200 });
     const result = deduplicateMovements([a, b, a]);
     expect(result.map((m) => m.description)).toEqual(["A", "B"]);
+  });
+});
+
+// ─── normalizeDate ───────────────────────────────────────────────
+
+describe("normalizeDate", () => {
+  it("converts ISO yyyy-mm-dd dates to dd-mm-yyyy", () => {
+    expect(normalizeDate("2026-03-19")).toBe("19-03-2026");
+    expect(normalizeDate("2026-1-5")).toBe("05-01-2026");
+  });
+
+  it("converts ISO timestamps and yyyy/mm/dd dates to dd-mm-yyyy", () => {
+    expect(normalizeDate("2026-03-22T14:30:00Z")).toBe("22-03-2026");
+    expect(normalizeDate("2026/04/09")).toBe("09-04-2026");
+  });
+
+  it("normalizes dd/mm/yyyy, dd.mm.yyyy, and 2-digit years", () => {
+    expect(normalizeDate("18/01/2026")).toBe("18-01-2026");
+    expect(normalizeDate("5.2.26")).toBe("05-02-2026");
+    expect(normalizeDate("09-03-2026")).toBe("09-03-2026");
+  });
+
+  it("normalizes Spanish text month dates", () => {
+    expect(normalizeDate("9 mar 2026")).toBe("09-03-2026");
   });
 });
