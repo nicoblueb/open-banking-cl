@@ -1,10 +1,12 @@
-import { describe, it, expect } from "vitest";
+import { describe, expect, it } from "vitest";
 import { MOVEMENT_SOURCE } from "../types.js";
 import {
+  buildSantanderAccountBalance,
   isSaldoInicial,
+  normalizeSantanderBilledApiMovements,
   normalizeSantanderCheckingApiMovements,
   normalizeSantanderUnbilledApiMovements,
-  normalizeSantanderBilledApiMovements,
+  parseSantanderAccountSlideLabel,
 } from "./santander.js";
 
 // ─── isSaldoInicial ──────────────────────────────────────────────
@@ -167,7 +169,13 @@ describe("normalizeSantanderCheckingApiMovements", () => {
   it("accumulates movements across multiple captures", () => {
     const makeCapture = (obs: string) => ({
       movements: [
-        { transactionDate: "2026-01-01", movementAmount: "00000100000", chargePaymentFlag: "D", observation: obs, expandedCode: "" },
+        {
+          transactionDate: "2026-01-01",
+          movementAmount: "00000100000",
+          chargePaymentFlag: "D",
+          observation: obs,
+          expandedCode: "",
+        },
       ],
     });
     const result = normalizeSantanderCheckingApiMovements([makeCapture("A"), makeCapture("B")]);
@@ -186,7 +194,13 @@ describe("normalizeSantanderUnbilledApiMovements", () => {
     const capture = {
       DATA: {
         MatrizMovimientos: [
-          { Fecha: "15/01/2026", Comercio: "Netflix", Descripcion: "", Importe: "15.990", IndicadorDebeHaber: "D" },
+          {
+            Fecha: "15/01/2026",
+            Comercio: "Netflix",
+            Descripcion: "",
+            Importe: "15.990",
+            IndicadorDebeHaber: "D",
+          },
         ],
       },
     };
@@ -203,7 +217,13 @@ describe("normalizeSantanderUnbilledApiMovements", () => {
     const capture = {
       DATA: {
         MatrizMovimientos: [
-          { Fecha: "20/01/2026", Comercio: "Nota crédito", Descripcion: "", Importe: "5.000", IndicadorDebeHaber: "H" },
+          {
+            Fecha: "20/01/2026",
+            Comercio: "Nota crédito",
+            Descripcion: "",
+            Importe: "5.000",
+            IndicadorDebeHaber: "H",
+          },
         ],
       },
     };
@@ -215,7 +235,13 @@ describe("normalizeSantanderUnbilledApiMovements", () => {
     const capture = {
       DATA: {
         MatrizMovimientos: [
-          { Fecha: "01/02/2026", Comercio: "", Descripcion: "Pago online", Importe: "1.000", IndicadorDebeHaber: "D" },
+          {
+            Fecha: "01/02/2026",
+            Comercio: "",
+            Descripcion: "Pago online",
+            Importe: "1.000",
+            IndicadorDebeHaber: "D",
+          },
         ],
       },
     };
@@ -227,8 +253,20 @@ describe("normalizeSantanderUnbilledApiMovements", () => {
     const capture = {
       DATA: {
         MatrizMovimientos: [
-          { Fecha: "01/01/2026", Comercio: "Saldo Inicial", Descripcion: "", Importe: "100.000", IndicadorDebeHaber: "D" },
-          { Fecha: "02/01/2026", Comercio: "Tienda", Descripcion: "", Importe: "5.000", IndicadorDebeHaber: "D" },
+          {
+            Fecha: "01/01/2026",
+            Comercio: "Saldo Inicial",
+            Descripcion: "",
+            Importe: "100.000",
+            IndicadorDebeHaber: "D",
+          },
+          {
+            Fecha: "02/01/2026",
+            Comercio: "Tienda",
+            Descripcion: "",
+            Importe: "5.000",
+            IndicadorDebeHaber: "D",
+          },
         ],
       },
     };
@@ -240,14 +278,22 @@ describe("normalizeSantanderUnbilledApiMovements", () => {
   it("skips captures with missing or malformed DATA path", () => {
     expect(normalizeSantanderUnbilledApiMovements([{}])).toEqual([]);
     expect(normalizeSantanderUnbilledApiMovements([{ DATA: {} }])).toEqual([]);
-    expect(normalizeSantanderUnbilledApiMovements([{ DATA: { MatrizMovimientos: null } }])).toEqual([]);
+    expect(normalizeSantanderUnbilledApiMovements([{ DATA: { MatrizMovimientos: null } }])).toEqual(
+      [],
+    );
   });
 
   it("skips movements with zero amount", () => {
     const capture = {
       DATA: {
         MatrizMovimientos: [
-          { Fecha: "01/01/2026", Comercio: "Zero", Descripcion: "", Importe: "0", IndicadorDebeHaber: "D" },
+          {
+            Fecha: "01/01/2026",
+            Comercio: "Zero",
+            Descripcion: "",
+            Importe: "0",
+            IndicadorDebeHaber: "D",
+          },
         ],
       },
     };
@@ -274,7 +320,13 @@ describe("normalizeSantanderBilledApiMovements", () => {
 
   it("parses a regular purchase (negative amount)", () => {
     const capture = makeCapture([
-      { FechaTxs: "2026-01-20", NombreComercio: "Farmacia Cruz Verde", MontoTxs: "0000025000", NumeroCuotas: "00", TotalCuotas: "00" },
+      {
+        FechaTxs: "2026-01-20",
+        NombreComercio: "Farmacia Cruz Verde",
+        MontoTxs: "0000025000",
+        NumeroCuotas: "00",
+        TotalCuotas: "00",
+      },
     ]);
     const result = normalizeSantanderBilledApiMovements([capture]);
     expect(result).toHaveLength(1);
@@ -288,7 +340,13 @@ describe("normalizeSantanderBilledApiMovements", () => {
 
   it("treats 'Monto Cancelado' as a positive payment", () => {
     const capture = makeCapture([
-      { FechaTxs: "2026-01-25", NombreComercio: "Monto Cancelado", MontoTxs: "0000200000", NumeroCuotas: "00", TotalCuotas: "00" },
+      {
+        FechaTxs: "2026-01-25",
+        NombreComercio: "Monto Cancelado",
+        MontoTxs: "0000200000",
+        NumeroCuotas: "00",
+        TotalCuotas: "00",
+      },
     ]);
     const result = normalizeSantanderBilledApiMovements([capture]);
     expect(result[0].amount).toBeGreaterThan(0);
@@ -297,7 +355,13 @@ describe("normalizeSantanderBilledApiMovements", () => {
 
   it("parses Chilean thousands format (dots as separators)", () => {
     const capture = makeCapture([
-      { FechaTxs: "2026-02-01", NombreComercio: "Compra", MontoTxs: "50.000", NumeroCuotas: "00", TotalCuotas: "00" },
+      {
+        FechaTxs: "2026-02-01",
+        NombreComercio: "Compra",
+        MontoTxs: "50.000",
+        NumeroCuotas: "00",
+        TotalCuotas: "00",
+      },
     ]);
     const result = normalizeSantanderBilledApiMovements([capture]);
     expect(result[0].amount).toBe(-50000);
@@ -305,7 +369,13 @@ describe("normalizeSantanderBilledApiMovements", () => {
 
   it("includes installments field when TotalCuotas > 0", () => {
     const capture = makeCapture([
-      { FechaTxs: "2026-01-10", NombreComercio: "Notebook", MontoTxs: "0000100000", NumeroCuotas: "01", TotalCuotas: "06" },
+      {
+        FechaTxs: "2026-01-10",
+        NombreComercio: "Notebook",
+        MontoTxs: "0000100000",
+        NumeroCuotas: "01",
+        TotalCuotas: "06",
+      },
     ]);
     const result = normalizeSantanderBilledApiMovements([capture]);
     expect(result[0].installments).toBe("01/06");
@@ -313,7 +383,13 @@ describe("normalizeSantanderBilledApiMovements", () => {
 
   it("omits installments field when TotalCuotas is 0", () => {
     const capture = makeCapture([
-      { FechaTxs: "2026-01-10", NombreComercio: "Café", MontoTxs: "0000003500", NumeroCuotas: "00", TotalCuotas: "00" },
+      {
+        FechaTxs: "2026-01-10",
+        NombreComercio: "Café",
+        MontoTxs: "0000003500",
+        NumeroCuotas: "00",
+        TotalCuotas: "00",
+      },
     ]);
     const result = normalizeSantanderBilledApiMovements([capture]);
     expect(result[0].installments).toBeUndefined();
@@ -321,8 +397,20 @@ describe("normalizeSantanderBilledApiMovements", () => {
 
   it("filters out Saldo Inicial rows", () => {
     const capture = makeCapture([
-      { FechaTxs: "2026-01-01", NombreComercio: "Saldo Inicial", MontoTxs: "0000050000", NumeroCuotas: "00", TotalCuotas: "00" },
-      { FechaTxs: "2026-01-05", NombreComercio: "Amazon", MontoTxs: "0000029990", NumeroCuotas: "00", TotalCuotas: "00" },
+      {
+        FechaTxs: "2026-01-01",
+        NombreComercio: "Saldo Inicial",
+        MontoTxs: "0000050000",
+        NumeroCuotas: "00",
+        TotalCuotas: "00",
+      },
+      {
+        FechaTxs: "2026-01-05",
+        NombreComercio: "Amazon",
+        MontoTxs: "0000029990",
+        NumeroCuotas: "00",
+        TotalCuotas: "00",
+      },
     ]);
     const result = normalizeSantanderBilledApiMovements([capture]);
     expect(result).toHaveLength(1);
@@ -331,7 +419,13 @@ describe("normalizeSantanderBilledApiMovements", () => {
 
   it("skips movements with zero amount", () => {
     const capture = makeCapture([
-      { FechaTxs: "2026-01-01", NombreComercio: "Zero", MontoTxs: "0000000000", NumeroCuotas: "00", TotalCuotas: "00" },
+      {
+        FechaTxs: "2026-01-01",
+        NombreComercio: "Zero",
+        MontoTxs: "0000000000",
+        NumeroCuotas: "00",
+        TotalCuotas: "00",
+      },
     ]);
     expect(normalizeSantanderBilledApiMovements([capture])).toHaveLength(0);
   });
@@ -339,5 +433,90 @@ describe("normalizeSantanderBilledApiMovements", () => {
   it("skips captures with missing nested path", () => {
     expect(normalizeSantanderBilledApiMovements([{}])).toEqual([]);
     expect(normalizeSantanderBilledApiMovements([{ DATA: {} }])).toEqual([]);
+  });
+});
+
+// ─── Multi-account helpers ───────────────────────────────────────
+
+describe("parseSantanderAccountSlideLabel", () => {
+  it("extracts Cuenta Corriente and account number", () => {
+    expect(
+      parseSantanderAccountSlideLabel("Cuenta Corriente\n0-000-1234567-8\nSaldo $100.000", 0),
+    ).toBe("Cuenta Corriente 0-000-1234567-8");
+  });
+
+  it("extracts Cuenta Vista and Cuenta Dólar labels", () => {
+    expect(parseSantanderAccountSlideLabel("Cuenta Vista 0-000-7654321-0", 1)).toBe(
+      "Cuenta Vista 0-000-7654321-0",
+    );
+    expect(parseSantanderAccountSlideLabel("Cuenta Dólar 0-000-9988776-1", 2)).toBe(
+      "Cuenta Dólar 0-000-9988776-1",
+    );
+  });
+
+  it("falls back to index when type or number is missing", () => {
+    expect(parseSantanderAccountSlideLabel("Producto Bancario", 1)).toBe("Cuenta #2");
+  });
+});
+
+describe("buildSantanderAccountBalance", () => {
+  it("builds separate AccountBalance entries with deduplicated movements and own balances", () => {
+    const acct1 = buildSantanderAccountBalance("Cuenta Corriente 0-000-1111111-1", [
+      {
+        date: "15-01-2026",
+        description: "COMERCIO A",
+        amount: -10000,
+        balance: 500000,
+        source: MOVEMENT_SOURCE.account,
+      },
+      {
+        date: "15-01-2026",
+        description: "COMERCIO A",
+        amount: -10000,
+        balance: 500000,
+        source: MOVEMENT_SOURCE.account,
+      },
+    ]);
+
+    const acct2 = buildSantanderAccountBalance("Cuenta Corriente 0-000-2222222-2", [
+      {
+        date: "16-01-2026",
+        description: "TRANSFERENCIA EJEMPLO",
+        amount: 250000,
+        balance: 1200000,
+        source: MOVEMENT_SOURCE.account,
+      },
+    ]);
+
+    expect(acct1.label).toBe("Cuenta Corriente 0-000-1111111-1");
+    expect(acct1.balance).toBe(500000);
+    expect(acct1.movements).toHaveLength(1);
+
+    expect(acct2.label).toBe("Cuenta Corriente 0-000-2222222-2");
+    expect(acct2.balance).toBe(1200000);
+    expect(acct2.movements).toHaveLength(1);
+  });
+
+  it("uses fallbackBalance when movements have zero balance", () => {
+    const acct = buildSantanderAccountBalance(
+      "Cuenta Vista 0-000-3333333-3",
+      [
+        {
+          date: "18-01-2026",
+          description: "CARGO EJEMPLO",
+          amount: -5000,
+          balance: 0,
+          source: MOVEMENT_SOURCE.account,
+        },
+      ],
+      45000,
+    );
+
+    expect(acct.balance).toBe(45000);
+  });
+
+  it("omits label and balance when neither is available", () => {
+    const acct = buildSantanderAccountBalance(undefined, [], undefined);
+    expect(acct).toEqual({ movements: [] });
   });
 });

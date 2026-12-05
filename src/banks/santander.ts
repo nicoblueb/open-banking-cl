@@ -1,17 +1,35 @@
 import type { Frame, Page } from "puppeteer-core";
-import type { BankMovement, BankScraper, CreditCardBalance, ScrapeResult, ScraperOptions } from "../types.js";
-import { MOVEMENT_SOURCE } from "../types.js";
-import { deduplicateMovements, closePopups, delay, normalizeDate, parseChileanAmount } from "../utils.js";
-import { createInterceptor } from "../intercept.js";
-import { runScraper } from "../infrastructure/scraper-runner.js";
-import type { BrowserSession } from "../infrastructure/browser.js";
-import { fillRut, fillPassword, clickSubmit, detectLoginError } from "../actions/login.js";
-import { detect2FA, waitFor2FA } from "../actions/two-factor.js";
-import { clickByText, clickSidebarItem, dismissBanners, clickWidget } from "../actions/navigation.js";
-import { extractAccountMovements } from "../actions/extraction.js";
-import { paginateAndExtract } from "../actions/pagination.js";
 import { extractBalance } from "../actions/balance.js";
 import { clickTcTab, extractCreditCardMovements } from "../actions/credit-card.js";
+import { extractAccountMovements } from "../actions/extraction.js";
+import { clickSubmit, detectLoginError, fillPassword, fillRut } from "../actions/login.js";
+import {
+  clickByText,
+  clickSidebarItem,
+  clickWidget,
+  dismissBanners,
+} from "../actions/navigation.js";
+import { paginateAndExtract } from "../actions/pagination.js";
+import { detect2FA, waitFor2FA } from "../actions/two-factor.js";
+import type { BrowserSession } from "../infrastructure/browser.js";
+import { runScraper } from "../infrastructure/scraper-runner.js";
+import { createInterceptor } from "../intercept.js";
+import type {
+  AccountBalance,
+  BankMovement,
+  BankScraper,
+  CreditCardBalance,
+  ScrapeResult,
+  ScraperOptions,
+} from "../types.js";
+import { MOVEMENT_SOURCE } from "../types.js";
+import {
+  closePopups,
+  deduplicateMovements,
+  delay,
+  normalizeDate,
+  parseChileanAmount,
+} from "../utils.js";
 
 // ─── Santander-specific constants ────────────────────────────────────
 
@@ -183,21 +201,55 @@ async function getLoginFrame(page: Page): Promise<Frame | null> {
   return handle ? await handle.contentFrame() : null;
 }
 
+/**
+ * Parses a Santander account carousel slide text into a readable label.
+ */
+export function parseSantanderAccountSlideLabel(text: string, index: number): string {
+  const cleaned = text.replace(/\s+/g, " ").trim();
+  const typeMatch = cleaned.match(/Cuenta\s+(Corriente|Vista|Ahorro|D[óo]lar(?:es)?)/i);
+  const numberMatch = cleaned.match(/\d(?:[\s.-]\d+){2,}/);
+  const type = typeMatch ? `Cuenta ${typeMatch[1]}` : "Cuenta";
+  const number = numberMatch ? numberMatch[0].replace(/\s+/g, " ").trim() : `#${index + 1}`;
+  return `${type} ${number}`.trim();
+}
+
+/**
+ * Builds a single AccountBalance entry with deduplicated movements and resolved balance.
+ */
+export function buildSantanderAccountBalance(
+  label: string | undefined,
+  rawMovements: BankMovement[],
+  fallbackBalance?: number,
+): AccountBalance {
+  const movements = deduplicateMovements(rawMovements);
+  const withBalance = movements.find((m) => m.balance > 0);
+  const balance = withBalance?.balance ?? fallbackBalance;
+  return {
+    ...(label ? { label } : {}),
+    ...(balance !== undefined ? { balance } : {}),
+    movements,
+  };
+}
+
 async function listMovementAccounts(page: Page): Promise<MovementAccount[]> {
+  const slideTexts = await page.evaluate(() => {
+    const slides = Array.from(document.querySelectorAll("#tabs-carousel-movs .swiper-slide"));
+    return slides.map(
+      (slide) => (slide as HTMLElement).innerText?.replace(/\s+/g, " ").trim() || "",
+    );
+  });
+  const out: MovementAccount[] = [];
+  for (let i = 0; i < slideTexts.length; i++) {
+    if (!slideTexts[i]) continue;
+    out.push({ index: i, label: parseSantanderAccountSlideLabel(slideTexts[i], i) });
+  }
+  return out;
+}
+
+async function getActiveMovementAccountIndex(page: Page): Promise<number> {
   return await page.evaluate(() => {
     const slides = Array.from(document.querySelectorAll("#tabs-carousel-movs .swiper-slide"));
-    const out: Array<{ index: number; label: string }> = [];
-    for (let i = 0; i < slides.length; i++) {
-      const slide = slides[i] as HTMLElement;
-      const text = slide.innerText?.replace(/\s+/g, " ").trim() || "";
-      if (!text) continue;
-      const typeMatch = text.match(/Cuenta\s+(Corriente|Vista)/i);
-      const numberMatch = text.match(/\d(?:[\s.]\d+){3,}/);
-      const type = typeMatch ? `Cuenta ${typeMatch[1]}` : "Cuenta";
-      const number = numberMatch ? numberMatch[0].replace(/\s+/g, " ").trim() : `#${i + 1}`;
-      out.push({ index: i, label: `${type} ${number}`.trim() });
-    }
-    return out;
+    return slides.findIndex((s) => (s as HTMLElement).className.includes("swiper-slide-active"));
   });
 }
 
@@ -206,17 +258,26 @@ async function selectMovementAccount(page: Page, index: number): Promise<boolean
     const byAria = document.querySelector(
       `#tabs-carousel-movs [aria-label='Go to slide ${targetIndex + 1}']`,
     ) as HTMLElement | null;
-    if (byAria) { byAria.click(); return true; }
+    if (byAria) {
+      byAria.click();
+      return true;
+    }
 
-    const dots = Array.from(document.querySelectorAll("#tabs-carousel-movs .swiper-pagination-bullet"));
-    if (dots[targetIndex]) { (dots[targetIndex] as HTMLElement).click(); return true; }
+    const dots = Array.from(
+      document.querySelectorAll("#tabs-carousel-movs .swiper-pagination-bullet"),
+    );
+    if (dots[targetIndex]) {
+      (dots[targetIndex] as HTMLElement).click();
+      return true;
+    }
 
     const slides = Array.from(document.querySelectorAll("#tabs-carousel-movs .swiper-slide"));
     if (slides[targetIndex]) {
       const slide = slides[targetIndex] as HTMLElement;
       const clickable =
-        (slide.querySelector(".container-account, .container-account-ccc, .container-image") as HTMLElement | null) ||
-        slide;
+        (slide.querySelector(
+          ".container-account, .container-account-ccc, .container-image",
+        ) as HTMLElement | null) || slide;
       clickable.click();
       return true;
     }
@@ -240,16 +301,17 @@ async function selectMovementAccount(page: Page, index: number): Promise<boolean
 
 async function navigateToMovements(page: Page, debugLog: string[]): Promise<void> {
   // Try sidebar: Cuentas → Movimientos
-  const cuentasClicked = await clickSidebarItem(
-    page, [SIDEBAR.cuentas], ["cuentas"], SIDEBAR.maxX,
-  );
+  const cuentasClicked = await clickSidebarItem(page, [SIDEBAR.cuentas], ["cuentas"], SIDEBAR.maxX);
   if (cuentasClicked) {
     debugLog.push("  Sidebar: Cuentas");
     await delay(2000);
   }
 
   const movClicked = await clickSidebarItem(
-    page, [SIDEBAR.movimientos], ["movimientos"], SIDEBAR.maxX,
+    page,
+    [SIDEBAR.movimientos],
+    ["movimientos"],
+    SIDEBAR.maxX,
   );
   if (movClicked) {
     debugLog.push("  Sidebar: Movimientos");
@@ -258,23 +320,31 @@ async function navigateToMovements(page: Page, debugLog: string[]): Promise<void
   }
 
   // Fallback: click account widget on dashboard
-  const widgetSel = await clickWidget(page, [
-    "#cuentas .box-product",
-    "#cuentas .mat-ripple.box-product",
-    "#cuentas .datos",
-    "#cuentas .product-container .mat-ripple",
-  ], 4500);
+  const widgetSel = await clickWidget(
+    page,
+    [
+      "#cuentas .box-product",
+      "#cuentas .mat-ripple.box-product",
+      "#cuentas .datos",
+      "#cuentas .product-container .mat-ripple",
+    ],
+    4500,
+  );
   if (widgetSel) {
     debugLog.push(`  Account widget: ${widgetSel}`);
     return;
   }
 
   // Last resort: TC movements widget
-  const tcWidget = await clickWidget(page, [
-    "#tarjetas-creditos .movement",
-    "#tarjetas-creditos .menu-popup .movement",
-    "#tarjetas-creditos .container-hover .movement",
-  ], 4500);
+  const tcWidget = await clickWidget(
+    page,
+    [
+      "#tarjetas-creditos .movement",
+      "#tarjetas-creditos .menu-popup .movement",
+      "#tarjetas-creditos .container-hover .movement",
+    ],
+    4500,
+  );
   if (tcWidget) {
     debugLog.push(`  TC widget: ${tcWidget}`);
   } else {
@@ -285,7 +355,10 @@ async function navigateToMovements(page: Page, debugLog: string[]): Promise<void
 async function navigateToCreditCardSection(page: Page, debugLog: string[]): Promise<boolean> {
   // Open Tarjetas submenu
   const tarjetasClicked = await clickSidebarItem(
-    page, [SIDEBAR.tarjetas], ["tarjetas"], SIDEBAR.maxX,
+    page,
+    [SIDEBAR.tarjetas],
+    ["tarjetas"],
+    SIDEBAR.maxX,
   );
   if (tarjetasClicked) {
     debugLog.push("  Tarjetas menu opened");
@@ -294,7 +367,10 @@ async function navigateToCreditCardSection(page: Page, debugLog: string[]): Prom
 
   // Click "Mis Tarjetas de Crédito"
   const tcClicked = await clickSidebarItem(
-    page, SIDEBAR.misTc, ["mis tarjetas de crédito", "mis tarjetas de credito"], SIDEBAR.maxX,
+    page,
+    SIDEBAR.misTc,
+    ["mis tarjetas de crédito", "mis tarjetas de credito"],
+    SIDEBAR.maxX,
   );
   if (tcClicked) {
     debugLog.push("  Opened 'Mis Tarjetas de Credito'");
@@ -345,17 +421,30 @@ async function scrapeSantander(
   // 2. Open login
   debugLog.push("2. Opening login form...");
   const loginOpened =
-    (await page.$eval("#btnIngresar", (el) => {
-      (el as HTMLElement).click();
-      return true;
-    }).catch(() => false)) ||
+    (await page
+      .$eval("#btnIngresar", (el) => {
+        (el as HTMLElement).click();
+        return true;
+      })
+      .catch(() => false)) ||
     (await clickByText(page, [
-      "ingresar", "acceso clientes", "banco en linea", "iniciar sesión", "iniciar sesion",
+      "ingresar",
+      "acceso clientes",
+      "banco en linea",
+      "iniciar sesión",
+      "iniciar sesion",
     ]));
 
   if (!loginOpened) {
     const ss = await page.screenshot({ encoding: "base64" });
-    return { success: false, bank, accounts: [], error: "No se encontró el botón de ingreso.", screenshot: ss as string, debug: debugLog.join("\n") };
+    return {
+      success: false,
+      bank,
+      accounts: [],
+      error: "No se encontró el botón de ingreso.",
+      screenshot: ss as string,
+      debug: debugLog.join("\n"),
+    };
   }
 
   await delay(3500);
@@ -374,7 +463,14 @@ async function scrapeSantander(
     await ctx.waitForSelector("#pass", { timeout: 15000 });
   } catch {
     const ss = await page.screenshot({ encoding: "base64" });
-    return { success: false, bank, accounts: [], error: "No cargaron los campos de login (#rut/#pass).", screenshot: ss as string, debug: debugLog.join("\n") };
+    return {
+      success: false,
+      bank,
+      accounts: [],
+      error: "No cargaron los campos de login (#rut/#pass).",
+      screenshot: ss as string,
+      debug: debugLog.join("\n"),
+    };
   }
 
   // 3-5. Login
@@ -383,7 +479,14 @@ async function scrapeSantander(
   const rutOk = await fillRut(ctx, rut, LOGIN_SELECTORS);
   if (!rutOk) {
     const ss = await page.screenshot({ encoding: "base64" });
-    return { success: false, bank, accounts: [], error: "No se encontró campo de RUT.", screenshot: ss as string, debug: debugLog.join("\n") };
+    return {
+      success: false,
+      bank,
+      accounts: [],
+      error: "No se encontró campo de RUT.",
+      screenshot: ss as string,
+      debug: debugLog.join("\n"),
+    };
   }
   await delay(3500);
 
@@ -391,7 +494,14 @@ async function scrapeSantander(
   const passOk = await fillPassword(ctx, password, LOGIN_SELECTORS);
   if (!passOk) {
     const ss = await page.screenshot({ encoding: "base64" });
-    return { success: false, bank, accounts: [], error: "No se encontró campo de clave.", screenshot: ss as string, debug: debugLog.join("\n") };
+    return {
+      success: false,
+      bank,
+      accounts: [],
+      error: "No se encontró campo de clave.",
+      screenshot: ss as string,
+      debug: debugLog.join("\n"),
+    };
   }
   await delay(700);
 
@@ -407,7 +517,14 @@ async function scrapeSantander(
     await doSave(page, "03b-after-2fa");
     if (!approved) {
       const ss = await page.screenshot({ encoding: "base64" });
-      return { success: false, bank, accounts: [], error: "Timeout esperando aprobación de 2FA.", screenshot: ss as string, debug: debugLog.join("\n") };
+      return {
+        success: false,
+        bank,
+        accounts: [],
+        error: "Timeout esperando aprobación de 2FA.",
+        screenshot: ss as string,
+        debug: debugLog.join("\n"),
+      };
     }
   }
 
@@ -415,7 +532,14 @@ async function scrapeSantander(
   const loginError = await detectLoginError(page, await getLoginFrame(page));
   if (loginError) {
     const ss = await page.screenshot({ encoding: "base64" });
-    return { success: false, bank, accounts: [], error: `Error del banco: ${loginError}`, screenshot: ss as string, debug: debugLog.join("\n") };
+    return {
+      success: false,
+      bank,
+      accounts: [],
+      error: `Error del banco: ${loginError}`,
+      screenshot: ss as string,
+      debug: debugLog.join("\n"),
+    };
   }
 
   debugLog.push("6. Login OK.");
@@ -429,48 +553,64 @@ async function scrapeSantander(
   await delay(4000);
   await doSave(page, "04-movements");
 
-  // Multi-account handling
-  const accounts = await listMovementAccounts(page);
-  if (accounts.length > 0) {
-    debugLog.push(`  Accounts: ${accounts.map((a) => a.label).join(" | ")}`);
+  // Multi-account handling: extract API (or HTML fallback) per account slide
+  const detectedAccounts = await listMovementAccounts(page);
+  if (detectedAccounts.length > 0) {
+    debugLog.push(`  Accounts: ${detectedAccounts.map((a) => a.label).join(" | ")}`);
   }
 
-  let movements: BankMovement[] = [];
+  const accountTargets: MovementAccount[] =
+    detectedAccounts.length > 0 ? detectedAccounts : [{ index: 0, label: "" }];
+  const accountResults: AccountBalance[] = [];
+  let initialCheckingConsumed = false;
 
-  // Try API interception for checking account
-  const checkingCaptures = await interceptor.waitFor("santander-checking", 10_000);
-  if (checkingCaptures.length > 0) {
-    debugLog.push(`  Checking API: ${checkingCaptures.length} response(s) captured`);
-    const apiMovements = normalizeSantanderCheckingApiMovements(checkingCaptures);
-    debugLog.push(`  Checking API movements: ${apiMovements.length}`);
-    if (apiMovements.length > 0) {
-      movements.push(...apiMovements);
-    }
-  }
+  for (const account of accountTargets) {
+    const accountName = account.label || `Cuenta #${account.index + 1}`;
+    const activeIndex =
+      detectedAccounts.length > 1 ? await getActiveMovementAccountIndex(page) : account.index;
 
-  if (movements.length === 0) {
-    debugLog.push("  Checking API: no data, falling back to HTML extraction");
-    if (accounts.length <= 1) {
-      movements = await paginateAndExtract(page, extractAccountMovements, debugLog);
-    } else {
-      for (const account of accounts) {
-        const switched = await selectMovementAccount(page, account.index);
-        if (!switched) {
-          debugLog.push(`  Could not switch to ${account.label}`);
-          continue;
-        }
-        const acctMovements = await paginateAndExtract(page, extractAccountMovements, debugLog);
-        movements.push(...acctMovements);
-        debugLog.push(`  ${account.label}: ${acctMovements.length} movement(s)`);
+    let checkingCaptures: unknown[];
+    if (detectedAccounts.length > 1 && activeIndex !== account.index) {
+      const after = interceptor.getAll("santander-checking").length;
+      const switched = await selectMovementAccount(page, account.index);
+      if (!switched) {
+        debugLog.push(`  Could not switch to ${accountName}`);
+        continue;
       }
+      checkingCaptures = await interceptor.waitFor("santander-checking", 10_000, after);
+    } else {
+      const after = initialCheckingConsumed ? interceptor.getAll("santander-checking").length : 0;
+      checkingCaptures = await interceptor.waitFor("santander-checking", 10_000, after);
+      initialCheckingConsumed = true;
     }
-  }
-  movements = deduplicateMovements(movements);
 
-  const withBalance = movements.find((m) => m.balance > 0);
-  const balance = withBalance?.balance ?? await extractBalance(page);
-  if (withBalance) {
-    debugLog.push(`  Balance from movements: $${balance?.toLocaleString("es-CL")}`);
+    let acctMovements: BankMovement[] = [];
+    if (checkingCaptures.length > 0) {
+      debugLog.push(`  ${accountName} API: ${checkingCaptures.length} response(s) captured`);
+      acctMovements = normalizeSantanderCheckingApiMovements(checkingCaptures);
+    }
+
+    if (acctMovements.length === 0) {
+      debugLog.push(`  ${accountName}: no API data, falling back to HTML extraction`);
+      acctMovements = await paginateAndExtract(page, extractAccountMovements, debugLog);
+    }
+
+    const hasMovementBalance = acctMovements.some((m) => m.balance > 0);
+    const fallbackBalance = hasMovementBalance ? undefined : await extractBalance(page);
+    const accountEntry = buildSantanderAccountBalance(
+      account.label || undefined,
+      acctMovements,
+      fallbackBalance,
+    );
+    accountResults.push(accountEntry);
+
+    const balStr =
+      accountEntry.balance !== undefined
+        ? `$${accountEntry.balance.toLocaleString("es-CL")}`
+        : "not found";
+    debugLog.push(
+      `  ${accountName}: ${accountEntry.movements.length} movement(s), balance ${balStr}`,
+    );
   }
 
   // 7b. Credit card movements
@@ -484,28 +624,49 @@ async function scrapeSantander(
         const product = slide.querySelector("lib-slide-tcr .container-tcr");
         if (!product) return [];
         const name = product.querySelector("p")?.textContent?.trim() || "Tarjeta de crédito";
-        const suffix = product.querySelector(".product")?.textContent?.match(/\d{4}\s*$/)?.[0].trim();
+        const suffix = product
+          .querySelector(".product")
+          ?.textContent?.match(/\d{4}\s*$/)?.[0]
+          .trim();
         const card = suffix ? `****${suffix}` : undefined;
         return [{ index, card, label: card ? `${name} ${card}` : `${name} #${index + 1}` }];
       }),
     );
     const tabs = [
-      { tab: "unbilled", title: "movimientos por facturar", normalize: normalizeSantanderUnbilledApiMovements },
-      { tab: "billed", title: "movimientos facturados", normalize: normalizeSantanderBilledApiMovements },
+      {
+        tab: "unbilled",
+        title: "movimientos por facturar",
+        normalize: normalizeSantanderUnbilledApiMovements,
+      },
+      {
+        tab: "billed",
+        title: "movimientos facturados",
+        normalize: normalizeSantanderBilledApiMovements,
+      },
     ] as const;
 
     for (const { index, card, label } of cards) {
       const cardMovements: BankMovement[] = [];
       creditCards.push({ label, movements: cardMovements });
 
-      const isActive = await page.$$eval(CREDIT_CARD_SLIDES, (slides, i) =>
-        slides[i]?.classList.contains("swiper-slide-active"), index);
+      const isActive = await page.$$eval(
+        CREDIT_CARD_SLIDES,
+        (slides, i) => slides[i]?.classList.contains("swiper-slide-active"),
+        index,
+      );
       if (!isActive) {
         const bullet = `lib-carousel .swiper-pagination-bullet[aria-label="Go to slide ${index + 1}"]`;
-        const selected = await page.$eval(bullet, (el) => (el as HTMLElement).click())
-          .then(() => page.waitForFunction((selector, i) =>
-            document.querySelectorAll(selector)[i]?.classList.contains("swiper-slide-active"),
-            { timeout: 5000 }, CREDIT_CARD_SLIDES, index))
+        const selected = await page
+          .$eval(bullet, (el) => (el as HTMLElement).click())
+          .then(() =>
+            page.waitForFunction(
+              (selector, i) =>
+                document.querySelectorAll(selector)[i]?.classList.contains("swiper-slide-active"),
+              { timeout: 5000 },
+              CREDIT_CARD_SLIDES,
+              index,
+            ),
+          )
           .catch(() => null);
         if (!selected) {
           debugLog.push(`  Could not select credit card: ${label}`);
@@ -517,14 +678,18 @@ async function scrapeSantander(
       for (const { tab, title, normalize } of tabs) {
         const endpoint = `santander-credit-card-${tab}`;
         const after = interceptor.getAll(endpoint).length;
-        if (!await clickTcTab(page, title)) {
+        if (!(await clickTcTab(page, title))) {
           debugLog.push(`  Credit card ${label}: could not open ${title}`);
           continue;
         }
         const captures = await interceptor.waitFor(endpoint, 10_000, after);
-        const rows = captures.length ? normalize(captures) : await extractCreditCardMovements(page, tab);
+        const rows = captures.length
+          ? normalize(captures)
+          : await extractCreditCardMovements(page, tab);
         cardMovements.push(...rows.map((row) => ({ ...row, ...(card ? { card } : {}) })));
-        debugLog.push(`  Credit card ${label} (${tab}, ${captures.length ? "API" : "HTML"}): ${rows.length} movement(s)`);
+        debugLog.push(
+          `  Credit card ${label} (${tab}, ${captures.length ? "API" : "HTML"}): ${rows.length} movement(s)`,
+        );
       }
     }
     if (!cards.length) debugLog.push("  No credit cards found in the carousel.");
@@ -532,15 +697,30 @@ async function scrapeSantander(
     debugLog.push("  Could not open credit card section.");
   }
 
-  const movementCount = movements.length + creditCards.reduce((sum, card) => sum + (card.movements?.length ?? 0), 0);
-  debugLog.push(`8. Extracted ${movementCount} movement(s)`);
+  const accountMovementCount = accountResults.reduce((sum, acct) => sum + acct.movements.length, 0);
+  const cardMovementCount = creditCards.reduce(
+    (sum, card) => sum + (card.movements?.length ?? 0),
+    0,
+  );
+  const movementCount = accountMovementCount + cardMovementCount;
+  debugLog.push(
+    `8. Extracted ${movementCount} movement(s) across ${accountResults.length} account(s) and ${creditCards.length} card(s)`,
+  );
   progress(`Listo — ${movementCount} movimientos totales`);
-  debugLog.push(balance !== undefined ? `9. Balance: $${balance.toLocaleString("es-CL")}` : "9. Balance not found");
 
   await doSave(page, "05-final");
-  const ss = doScreenshots ? ((await page.screenshot({ encoding: "base64", fullPage: true })) as string) : undefined;
+  const ss = doScreenshots
+    ? ((await page.screenshot({ encoding: "base64", fullPage: true })) as string)
+    : undefined;
 
-  return { success: true, bank, accounts: [{ balance, movements }], creditCards, screenshot: ss, debug: debugLog.join("\n") };
+  return {
+    success: true,
+    bank,
+    accounts: accountResults,
+    creditCards,
+    screenshot: ss,
+    debug: debugLog.join("\n"),
+  };
 }
 
 // ─── Export ──────────────────────────────────────────────────────────
