@@ -5,7 +5,7 @@ export const MOVEMENT_SOURCE = {
   credit_card_billed: "credit_card_billed",
 } as const;
 
-export type MovementSource = typeof MOVEMENT_SOURCE[keyof typeof MOVEMENT_SOURCE];
+export type MovementSource = (typeof MOVEMENT_SOURCE)[keyof typeof MOVEMENT_SOURCE];
 
 /** Titular de la tarjeta */
 export const CARD_OWNER = {
@@ -13,7 +13,7 @@ export const CARD_OWNER = {
   adicional: "adicional",
 } as const;
 
-export type CardOwner = typeof CARD_OWNER[keyof typeof CARD_OWNER];
+export type CardOwner = (typeof CARD_OWNER)[keyof typeof CARD_OWNER];
 
 /** Un movimiento bancario individual */
 export interface BankMovement {

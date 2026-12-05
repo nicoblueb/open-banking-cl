@@ -27,7 +27,7 @@ export class DebugLog extends Array<string> {
 
 /** Formatea un RUT chileno (ej: "123456789" → "12.345.678-9") */
 export function formatRut(rut: string): string {
-  const clean = rut.replace(/[.\-]/g, "");
+  const clean = rut.replace(/[.-]/g, "");
   const body = clean.slice(0, -1);
   const dv = clean.slice(-1);
   const formatted = body.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
@@ -70,7 +70,7 @@ export async function saveScreenshot(
   page: Page,
   name: string,
   enabled: boolean,
-  debugLog: string[]
+  debugLog: string[],
 ): Promise<void> {
   if (!enabled) return;
   // Sanitize name to prevent path traversal
@@ -93,8 +93,8 @@ export async function closePopups(page: Page): Promise<void> {
   await page.evaluate(() => {
     const closeButtons = Array.from(
       document.querySelectorAll(
-        '[class*="close"], [aria-label*="close"], [aria-label*="cerrar"], button'
-      )
+        '[class*="close"], [aria-label*="close"], [aria-label*="cerrar"], button',
+      ),
     );
     for (const btn of closeButtons) {
       const text = (btn as HTMLElement).innerText?.trim();
@@ -110,8 +110,18 @@ export async function closePopups(page: Page): Promise<void> {
 
 /** Mapa de meses en español a número */
 export const MONTHS_MAP: Record<string, string> = {
-  ene: "01", feb: "02", mar: "03", abr: "04", may: "05", jun: "06",
-  jul: "07", ago: "08", sep: "09", oct: "10", nov: "11", dic: "12",
+  ene: "01",
+  feb: "02",
+  mar: "03",
+  abr: "04",
+  may: "05",
+  jun: "06",
+  jul: "07",
+  ago: "08",
+  sep: "09",
+  oct: "10",
+  nov: "11",
+  dic: "12",
 };
 
 /**
@@ -138,7 +148,7 @@ export function normalizeDate(raw: string): string {
   const value = raw.trim();
 
   // dd/mm/yyyy, dd.mm.yyyy, dd-mm-yyyy (con año 2 o 4 dígitos)
-  const fullMatch = value.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})$/);
+  const fullMatch = value.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$/);
   if (fullMatch) {
     const day = fullMatch[1].padStart(2, "0");
     const month = fullMatch[2].padStart(2, "0");
@@ -147,7 +157,7 @@ export function normalizeDate(raw: string): string {
   }
 
   // dd/mm (sin año, asume año actual)
-  const shortMatch = value.match(/^(\d{1,2})[\/.\-](\d{1,2})$/);
+  const shortMatch = value.match(/^(\d{1,2})[/.-](\d{1,2})$/);
   if (shortMatch) {
     const day = shortMatch[1].padStart(2, "0");
     const month = shortMatch[2].padStart(2, "0");
@@ -221,7 +231,20 @@ export function deduplicateMovements(movements: BankMovement[]): BankMovement[] 
  * Example: "19-03-2026" → "Marzo 2026"
  */
 export function monthYearLabel(dateStr: string): string {
-  const monthNames = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
+  const monthNames = [
+    "Enero",
+    "Febrero",
+    "Marzo",
+    "Abril",
+    "Mayo",
+    "Junio",
+    "Julio",
+    "Agosto",
+    "Septiembre",
+    "Octubre",
+    "Noviembre",
+    "Diciembre",
+  ];
   const parts = dateStr.split("-");
   if (parts.length < 3) return dateStr;
   const monthIdx = parseInt(parts[1], 10) - 1;
@@ -241,7 +264,7 @@ export function deduplicateAcrossSources(movements: BankMovement[]): BankMovemen
       billedKeys.add(`${m.date}|${m.description}|${m.amount}`);
     }
   }
-  return movements.filter(m => {
+  return movements.filter((m) => {
     if (m.source !== "credit_card_unbilled") return true;
     return !billedKeys.has(`${m.date}|${m.description}|${m.amount}`);
   });

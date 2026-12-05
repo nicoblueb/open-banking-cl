@@ -1,10 +1,22 @@
 import type { Page } from "puppeteer-core";
-import type { BankScraper, BankMovement, CreditCardBalance, ScrapeResult, ScraperOptions } from "../types.js";
-import { MOVEMENT_SOURCE } from "../types.js";
-import { closePopups, delay, deduplicateMovements, normalizeDate, normalizeInstallments } from "../utils.js";
-import { runScraper } from "../infrastructure/scraper-runner.js";
+import { clickSubmit, detectLoginError, fillPassword, fillRut } from "../actions/login.js";
 import type { BrowserSession } from "../infrastructure/browser.js";
-import { fillRut, fillPassword, clickSubmit, detectLoginError } from "../actions/login.js";
+import { runScraper } from "../infrastructure/scraper-runner.js";
+import type {
+  BankMovement,
+  BankScraper,
+  CreditCardBalance,
+  ScrapeResult,
+  ScraperOptions,
+} from "../types.js";
+import { MOVEMENT_SOURCE } from "../types.js";
+import {
+  closePopups,
+  deduplicateMovements,
+  delay,
+  normalizeDate,
+  normalizeInstallments,
+} from "../utils.js";
 
 // ─── Constants ───────────────────────────────────────────────────
 
@@ -19,7 +31,8 @@ const BANK_ID = "cencosud";
 async function detectCaptcha(page: Page): Promise<boolean> {
   return page.evaluate(() => {
     if (document.querySelector('iframe[src*="hcaptcha"], iframe[src*="recaptcha"]')) return true;
-    if (document.querySelector('.h-captcha, .g-recaptcha, [id*="hcaptcha"], [class*="hcaptcha"]')) return true;
+    if (document.querySelector('.h-captcha, .g-recaptcha, [id*="hcaptcha"], [class*="hcaptcha"]'))
+      return true;
     const text = (document.body?.innerText || "").toLowerCase();
     return text.includes("select all images") || text.includes("i am not a robot");
   });
@@ -29,12 +42,10 @@ async function detectCaptcha(page: Page): Promise<boolean> {
  * Wait up to `timeoutSec` seconds for the user to solve the CAPTCHA.
  * Returns true when the CAPTCHA disappears, false on timeout.
  */
-async function waitForCaptcha(
-  page: Page,
-  debugLog: string[],
-  timeoutSec = 180,
-): Promise<boolean> {
-  debugLog.push(`  CAPTCHA detectado — resuelve manualmente en el navegador (${timeoutSec}s máx)...`);
+async function waitForCaptcha(page: Page, debugLog: string[], timeoutSec = 180): Promise<boolean> {
+  debugLog.push(
+    `  CAPTCHA detectado — resuelve manualmente en el navegador (${timeoutSec}s máx)...`,
+  );
   const start = Date.now();
   while ((Date.now() - start) / 1000 < timeoutSec) {
     const still = await detectCaptcha(page);
@@ -60,12 +71,17 @@ async function clickAndWait(
 ): Promise<boolean> {
   for (const txt of texts) {
     // Register navigation listener before click so it catches the event
-    const navPromise = page.waitForNavigation({ waitUntil: "networkidle2", timeout }).catch(() => {});
+    const navPromise = page
+      .waitForNavigation({ waitUntil: "networkidle2", timeout })
+      .catch(() => {});
     const clicked = await page.evaluate((t: string) => {
       const els = Array.from(document.querySelectorAll("a, button, span, div, li"));
       for (const el of els) {
         const text = (el as HTMLElement).innerText?.trim().toLowerCase() || "";
-        if (text === t && text.length < 60) { (el as HTMLElement).click(); return true; }
+        if (text === t && text.length < 60) {
+          (el as HTMLElement).click();
+          return true;
+        }
       }
       return false;
     }, txt.toLowerCase());
@@ -100,20 +116,25 @@ function parseInstallments(raw?: string): string | undefined {
  * for both the unbilled table (col 4) and the billed table (col 2).
  * Signs: positive page values = purchase (stored as negative), negative = credit/refund (positive).
  */
-async function extractOnePage(
-  page: Page,
-  source: BankMovement["source"],
-): Promise<BankMovement[]> {
+async function extractOnePage(page: Page, source: BankMovement["source"]): Promise<BankMovement[]> {
   // Wait for any row-like structure to appear before extracting
   await Promise.race([
-    page.waitForSelector("table tr, [role='row'], [role='grid']", { timeout: 6000 }).catch(() => {}),
+    page
+      .waitForSelector("table tr, [role='row'], [role='grid']", { timeout: 6000 })
+      .catch(() => {}),
     delay(6000),
   ]);
   await delay(500);
 
   const raw = await page.evaluate((src: string) => {
-    const DATE_RE = /\b(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4})\b/;
-    type RawMov = { date: string; description: string; amount: number; installments?: string; source: string };
+    const DATE_RE = /\b(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\b/;
+    type RawMov = {
+      date: string;
+      description: string;
+      amount: number;
+      installments?: string;
+      source: string;
+    };
 
     const findAmtIdx = (headers: string[]): number => {
       for (let i = headers.length - 1; i >= 0; i--) {
@@ -134,7 +155,9 @@ async function extractOnePage(
     // ── Strategy 1: real <table> (with or without <tbody>) ──────────
     for (const table of Array.from(document.querySelectorAll("table"))) {
       const headerEls = table.querySelectorAll("thead th, thead td");
-      const headers = Array.from(headerEls).map((h) => (h as HTMLElement).innerText?.trim().toLowerCase() || "");
+      const headers = Array.from(headerEls).map(
+        (h) => (h as HTMLElement).innerText?.trim().toLowerCase() || "",
+      );
       const amtIdx = findAmtIdx(headers);
       const cuotasIdx = headers.findIndex((h) => h.includes("cuota"));
 
@@ -142,16 +165,25 @@ async function extractOnePage(
         (r) => r.querySelectorAll("td").length >= 3,
       );
       for (const row of dataRows) {
-        const texts = Array.from(row.querySelectorAll("td")).map((c) => (c as HTMLElement).innerText?.trim() || "");
+        const texts = Array.from(row.querySelectorAll("td")).map(
+          (c) => (c as HTMLElement).innerText?.trim() || "",
+        );
         const dateRaw = texts[0];
         const desc = texts[1] || "";
         if (!DATE_RE.test(dateRaw) || !desc.trim()) continue;
-        const amtRaw = texts[amtIdx >= 0 && amtIdx < texts.length ? amtIdx : texts.length - 1] || "";
+        const amtRaw =
+          texts[amtIdx >= 0 && amtIdx < texts.length ? amtIdx : texts.length - 1] || "";
         const parsed = parseAmt(amtRaw);
         if (!parsed) continue;
         const installRaw = cuotasIdx >= 0 && cuotasIdx < texts.length ? texts[cuotasIdx] : "";
         const installments = /\d+\s*[Cc]uotas?|\d+\/\d+/.test(installRaw) ? installRaw : undefined;
-        movements.push({ date: dateRaw, description: desc, amount: parsed.amount, installments, source: src });
+        movements.push({
+          date: dateRaw,
+          description: desc,
+          amount: parsed.amount,
+          installments,
+          source: src,
+        });
       }
       if (movements.length > 0) return movements;
     }
@@ -173,18 +205,26 @@ async function extractOnePage(
         const dateRaw = texts[0];
         const desc = texts[1] || "";
         if (!DATE_RE.test(dateRaw) || !desc.trim()) continue;
-        const amtRaw = texts[amtIdx >= 0 && amtIdx < texts.length ? amtIdx : texts.length - 1] || "";
+        const amtRaw =
+          texts[amtIdx >= 0 && amtIdx < texts.length ? amtIdx : texts.length - 1] || "";
         const parsed = parseAmt(amtRaw);
         if (!parsed) continue;
         const installRaw = cuotasIdx >= 0 && cuotasIdx < texts.length ? texts[cuotasIdx] : "";
         const installments = /\d+\s*[Cc]uotas?|\d+\/\d+/.test(installRaw) ? installRaw : undefined;
-        movements.push({ date: dateRaw, description: desc, amount: parsed.amount, installments, source: src });
+        movements.push({
+          date: dateRaw,
+          description: desc,
+          amount: parsed.amount,
+          installments,
+          source: src,
+        });
       }
       if (movements.length > 0) return movements;
     }
 
     // ── Strategy 3: div grid — deepest element with date + amount ───
-    const NOISE = /(ver todos|movimientos no facturados|movimientos facturados|nacionales|internacionales|fecha|operaci)/i;
+    const NOISE =
+      /(ver todos|movimientos no facturados|movimientos facturados|nacionales|internacionales|fecha|operaci)/i;
     for (const el of Array.from(document.querySelectorAll("*"))) {
       const htmlEl = el as HTMLElement;
       if (htmlEl.offsetParent === null) continue;
@@ -192,13 +232,13 @@ async function extractOnePage(
       if (text.length < 8 || text.length > 250) continue;
       const dateMatch = text.match(DATE_RE);
       if (!dateMatch) continue;
-      const amtMatch = text.match(/\$\s*([\d\.]{3,})/);
+      const amtMatch = text.match(/\$\s*([\d.]{3,})/);
       if (!amtMatch) continue;
       if (NOISE.test(text)) continue;
       // Skip if any child also has both patterns (not the leaf)
       const childHasBoth = Array.from(htmlEl.children).some((c) => {
         const ct = (c as HTMLElement).innerText?.trim() || "";
-        return DATE_RE.test(ct) && /\$\s*[\d\.]{3,}/.test(ct);
+        return DATE_RE.test(ct) && /\$\s*[\d.]{3,}/.test(ct);
       });
       if (childHasBoth) continue;
       // "+$" before amount = credit/refund (store positive); otherwise = purchase (store negative)
@@ -208,16 +248,22 @@ async function extractOnePage(
       // Clean description: strip date, all $amounts, interest-rate percentages, trailing sign
       let desc = text
         .replace(dateMatch[0], "")
-        .replace(/\$[\d\.]+/g, "")
+        .replace(/\$[\d.]+/g, "")
         .replace(/\b\d+[,.]\d+%/g, "")
-        .replace(/\s+[+\-]\s*$/g, "")
+        .replace(/\s+[+-]\s*$/g, "")
         .replace(/\s+/g, " ")
         .trim();
       // Extract installments ("3 Cuotas", "Cuota 01/01") from description
       const installMatch = desc.match(/\b(\d+\s+[Cc]uotas?|[Cc]uota\s+\d+\/\d+)\b/);
       const installments = installMatch ? installMatch[0] : undefined;
       if (installments) desc = desc.replace(installments, "").replace(/\s+/g, " ").trim();
-      movements.push({ date: dateMatch[1], description: desc, amount: isCredit ? absAmt : -absAmt, installments, source: src });
+      movements.push({
+        date: dateMatch[1],
+        description: desc,
+        amount: isCredit ? absAmt : -absAmt,
+        installments,
+        source: src,
+      });
     }
 
     return movements;
@@ -247,11 +293,18 @@ async function clickNextPage(page: Page): Promise<boolean> {
       const text = (el as HTMLElement).innerText?.trim() || "";
       const label = (el as HTMLElement).getAttribute("aria-label")?.toLowerCase() || "";
       const isNext =
-        text === "›" || text === ">" || text === "→" ||
-        label.includes("siguiente") || label.includes("next") ||
+        text === "›" ||
+        text === ">" ||
+        text === "→" ||
+        label.includes("siguiente") ||
+        label.includes("next") ||
         (el as HTMLElement).className?.toLowerCase().includes("next");
       if (!isNext) continue;
-      if ((el as HTMLButtonElement).disabled || (el as HTMLElement).getAttribute("aria-disabled") === "true") return false;
+      if (
+        (el as HTMLButtonElement).disabled ||
+        (el as HTMLElement).getAttribute("aria-disabled") === "true"
+      )
+        return false;
       (el as HTMLElement).click();
       return true;
     }
@@ -276,7 +329,9 @@ async function extractTableMovements(
     ariaGridcells: document.querySelectorAll("[role='gridcell'], [role='cell']").length,
     ariaGrid: document.querySelectorAll("[role='grid'], [role='table']").length,
   }));
-  debugLog.push(`    DOM: tables=${diag.tables} tr=${diag.trs} td=${diag.tds} role=row:${diag.ariaRows} gridcell:${diag.ariaGridcells} grid:${diag.ariaGrid}`);
+  debugLog.push(
+    `    DOM: tables=${diag.tables} tr=${diag.trs} td=${diag.tds} role=row:${diag.ariaRows} gridcell:${diag.ariaGridcells} grid:${diag.ariaGrid}`,
+  );
 
   const all: BankMovement[] = [];
   for (let pageNum = 1; pageNum <= 30; pageNum++) {
@@ -319,7 +374,7 @@ async function extractDashboardBalance(
     const getAmtAfter = (label: string): number => {
       const pos = lower.indexOf(label);
       if (pos < 0) return 0;
-      const m = text.slice(pos).match(/\$([\d\.]+)/);
+      const m = text.slice(pos).match(/\$([\d.]+)/);
       return m ? parseInt(m[1].replace(/\./g, ""), 10) : 0;
     };
 
@@ -341,7 +396,7 @@ async function extractCardLabel(page: Page): Promise<string> {
     for (const el of all) {
       const text = (el as HTMLElement).innerText?.trim() || "";
       // Pattern: "Mastercard Black ●●●● 7779" or "Visa ●●●● 1234"
-      if (/[●•\*]{2,}\s*\d{4}/.test(text) && text.length < 50 && el.children.length <= 2) {
+      if (/[●•*]{2,}\s*\d{4}/.test(text) && text.length < 50 && el.children.length <= 2) {
         return text.replace(/\n/g, " ").replace(/\s+/g, " ").trim();
       }
     }
@@ -381,7 +436,10 @@ async function extractTabMovements(
 
 // ─── Main scrape function ────────────────────────────────────────
 
-async function scrapeCencosud(session: BrowserSession, options: ScraperOptions): Promise<ScrapeResult> {
+async function scrapeCencosud(
+  session: BrowserSession,
+  options: ScraperOptions,
+): Promise<ScrapeResult> {
   const { rut, password, saveScreenshots: doScreenshots } = options;
   const { page, debugLog, screenshot: doSave } = session;
   const { onProgress } = options;
@@ -399,9 +457,16 @@ async function scrapeCencosud(session: BrowserSession, options: ScraperOptions):
   debugLog.push("2. Filling RUT...");
   progress("Ingresando RUT...");
 
-  if (!await fillRut(page, rut, { rutFormat: "clean" })) {
+  if (!(await fillRut(page, rut, { rutFormat: "clean" }))) {
     const ss = await page.screenshot({ encoding: "base64" });
-    return { success: false, bank: BANK_ID, accounts: [], error: "No se encontró campo de RUT", screenshot: ss as string, debug: debugLog.join("\n") };
+    return {
+      success: false,
+      bank: BANK_ID,
+      accounts: [],
+      error: "No se encontró campo de RUT",
+      screenshot: ss as string,
+      debug: debugLog.join("\n"),
+    };
   }
   await delay(800);
   await doSave(page, "02-rut-filled");
@@ -410,9 +475,16 @@ async function scrapeCencosud(session: BrowserSession, options: ScraperOptions):
   debugLog.push("3. Filling password...");
   progress("Ingresando clave...");
 
-  if (!await fillPassword(page, password)) {
+  if (!(await fillPassword(page, password))) {
     const ss = await page.screenshot({ encoding: "base64" });
-    return { success: false, bank: BANK_ID, accounts: [], error: "No se encontró campo de clave", screenshot: ss as string, debug: debugLog.join("\n") };
+    return {
+      success: false,
+      bank: BANK_ID,
+      accounts: [],
+      error: "No se encontró campo de clave",
+      screenshot: ss as string,
+      debug: debugLog.join("\n"),
+    };
   }
   await delay(600);
 
@@ -420,7 +492,9 @@ async function scrapeCencosud(session: BrowserSession, options: ScraperOptions):
   debugLog.push("4. Submitting login...");
   progress("Iniciando sesión...");
 
-  const loginNavPromise = page.waitForNavigation({ waitUntil: "networkidle2", timeout: 30000 }).catch(() => {});
+  const loginNavPromise = page
+    .waitForNavigation({ waitUntil: "networkidle2", timeout: 30000 })
+    .catch(() => {});
   await clickSubmit(page, page, { submitTexts: ["ingresar", "entrar"] });
 
   // Give the page a moment to either navigate or show a CAPTCHA
@@ -435,7 +509,8 @@ async function scrapeCencosud(session: BrowserSession, options: ScraperOptions):
         success: false,
         bank: BANK_ID,
         accounts: [],
-        error: "CAPTCHA detectado en modo headless. Ejecuta nuevamente con --headful para resolverlo manualmente.",
+        error:
+          "CAPTCHA detectado en modo headless. Ejecuta nuevamente con --headful para resolverlo manualmente.",
         screenshot: ss as string,
         debug: debugLog.join("\n"),
       };
@@ -445,7 +520,14 @@ async function scrapeCencosud(session: BrowserSession, options: ScraperOptions):
     const solved = await waitForCaptcha(page, debugLog, captchaTimeoutSec);
     if (!solved) {
       const ss = await page.screenshot({ encoding: "base64" });
-      return { success: false, bank: BANK_ID, accounts: [], error: "Timeout esperando CAPTCHA — resuélvelo en el navegador y vuelve a intentarlo", screenshot: ss as string, debug: debugLog.join("\n") };
+      return {
+        success: false,
+        bank: BANK_ID,
+        accounts: [],
+        error: "Timeout esperando CAPTCHA — resuélvelo en el navegador y vuelve a intentarlo",
+        screenshot: ss as string,
+        debug: debugLog.join("\n"),
+      };
     }
     // After CAPTCHA is solved the form submits and the page navigates
     await page.waitForNavigation({ waitUntil: "networkidle2", timeout: 20000 }).catch(() => {});
@@ -461,7 +543,14 @@ async function scrapeCencosud(session: BrowserSession, options: ScraperOptions):
   const loginError = await detectLoginError(page);
   if (loginError) {
     const ss = await page.screenshot({ encoding: "base64" });
-    return { success: false, bank: BANK_ID, accounts: [], error: `Error del banco: ${loginError}`, screenshot: ss as string, debug: debugLog.join("\n") };
+    return {
+      success: false,
+      bank: BANK_ID,
+      accounts: [],
+      error: `Error del banco: ${loginError}`,
+      screenshot: ss as string,
+      debug: debugLog.join("\n"),
+    };
   }
 
   debugLog.push("5. Login OK!");
@@ -473,7 +562,9 @@ async function scrapeCencosud(session: BrowserSession, options: ScraperOptions):
   debugLog.push("5b. Extracting dashboard balance...");
   const dashBalance = await extractDashboardBalance(page);
   if (dashBalance) {
-    debugLog.push(`  Utilizado: ${dashBalance.used} | Disponible: ${dashBalance.available} | Cupo Total: ${dashBalance.total}`);
+    debugLog.push(
+      `  Utilizado: ${dashBalance.used} | Disponible: ${dashBalance.available} | Cupo Total: ${dashBalance.total}`,
+    );
   } else {
     debugLog.push("  Balance card not found");
   }
@@ -482,7 +573,12 @@ async function scrapeCencosud(session: BrowserSession, options: ScraperOptions):
   debugLog.push("6. Navigating to full movements page...");
   progress("Abriendo página de movimientos...");
 
-  const navOk = await clickAndWait(page, ["Ver todos", "Ver todo", "Ver más movimientos"], debugLog, 20000);
+  const navOk = await clickAndWait(
+    page,
+    ["Ver todos", "Ver todo", "Ver más movimientos"],
+    debugLog,
+    20000,
+  );
   if (!navOk) {
     // Fallback: sidebar "Movimientos" link
     await clickAndWait(page, ["Movimientos", "Mis movimientos"], debugLog, 15000);
@@ -498,10 +594,20 @@ async function scrapeCencosud(session: BrowserSession, options: ScraperOptions):
   debugLog.push("8. Extracting unbilled movements...");
   progress("Extrayendo movimientos no facturados...");
 
-  const unbilledNac = await extractTabMovements(page, "nacionales", MOVEMENT_SOURCE.credit_card_unbilled, debugLog);
+  const unbilledNac = await extractTabMovements(
+    page,
+    "nacionales",
+    MOVEMENT_SOURCE.credit_card_unbilled,
+    debugLog,
+  );
   debugLog.push(`  Unbilled nacionales: ${unbilledNac.length}`);
 
-  const unbilledInt = await extractTabMovements(page, "internacionales", MOVEMENT_SOURCE.credit_card_unbilled, debugLog);
+  const unbilledInt = await extractTabMovements(
+    page,
+    "internacionales",
+    MOVEMENT_SOURCE.credit_card_unbilled,
+    debugLog,
+  );
   debugLog.push(`  Unbilled internacionales: ${unbilledInt.length}`);
 
   // 9. Navigate to BILLED movements
@@ -520,7 +626,11 @@ async function scrapeCencosud(session: BrowserSession, options: ScraperOptions):
   if (billedNavOk) {
     await doSave(page, "05-billed-page");
     // Billed page has no nacionales/internacionales tabs — extract once
-    billedMovements = await extractTableMovements(page, MOVEMENT_SOURCE.credit_card_billed, debugLog);
+    billedMovements = await extractTableMovements(
+      page,
+      MOVEMENT_SOURCE.credit_card_billed,
+      debugLog,
+    );
     debugLog.push(`  Billed: ${billedMovements.length}`);
   } else {
     debugLog.push("  Could not navigate to billed movements");
@@ -532,7 +642,9 @@ async function scrapeCencosud(session: BrowserSession, options: ScraperOptions):
   progress(`Listo — ${allMovements.length} movimientos`);
 
   await doSave(page, "06-final");
-  const ss = doScreenshots ? ((await page.screenshot({ encoding: "base64", fullPage: true })) as string) : undefined;
+  const ss = doScreenshots
+    ? ((await page.screenshot({ encoding: "base64", fullPage: true })) as string)
+    : undefined;
 
   const creditCard: CreditCardBalance = {
     label: cardLabel,

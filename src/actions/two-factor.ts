@@ -51,10 +51,7 @@ function textHas2FA(text: string, keywords: string[]): boolean {
 }
 
 /** Detect if a 2FA challenge is currently shown */
-export async function detect2FA(
-  page: Page,
-  config?: TwoFactorConfig,
-): Promise<boolean> {
+export async function detect2FA(page: Page, config?: TwoFactorConfig): Promise<boolean> {
   const keywords = config?.keywords || DEFAULT_2FA_KEYWORDS;
   const text = await getCombinedText(page, config?.frameFn);
   return textHas2FA(text, keywords);
@@ -73,7 +70,10 @@ export async function waitFor2FA(
   const envVar = config?.timeoutEnvVar || "";
   const defaultTimeout = config?.defaultTimeoutSec || 180;
   const envValue = envVar ? process.env[envVar] : undefined;
-  const timeoutSec = Math.min(600, Math.max(30, parseInt(envValue || String(defaultTimeout), 10) || defaultTimeout));
+  const timeoutSec = Math.min(
+    600,
+    Math.max(30, parseInt(envValue || String(defaultTimeout), 10) || defaultTimeout),
+  );
 
   debugLog.push(`  2FA detectado. Esperando aprobación manual (${timeoutSec}s máx)...`);
   const start = Date.now();

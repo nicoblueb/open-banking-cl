@@ -1,14 +1,21 @@
 import type { Page } from "puppeteer-core";
+import { clickByText } from "../actions/navigation.js";
+import type { BrowserSession } from "../infrastructure/browser.js";
+import { runScraper } from "../infrastructure/scraper-runner.js";
 import type { BankMovement, BankScraper, ScrapeResult, ScraperOptions } from "../types.js";
 import { MOVEMENT_SOURCE } from "../types.js";
-import { closePopups, delay, parseChileanAmount, normalizeDate, deduplicateMovements } from "../utils.js";
-import { runScraper } from "../infrastructure/scraper-runner.js";
-import type { BrowserSession } from "../infrastructure/browser.js";
-import { clickByText } from "../actions/navigation.js";
+import {
+  closePopups,
+  deduplicateMovements,
+  delay,
+  normalizeDate,
+  parseChileanAmount,
+} from "../utils.js";
 
 // ─── Bestado-specific constants ──────────────────────────────────
 
-const LOGIN_URL = "https://www.bancoestado.cl/content/bancoestado-public/cl/es/home/home.html#/login";
+const LOGIN_URL =
+  "https://www.bancoestado.cl/content/bancoestado-public/cl/es/home/home.html#/login";
 
 // ─── Bestado-specific helpers ────────────────────────────────────
 
@@ -32,7 +39,7 @@ async function fillRut(page: Page, rut: string): Promise<boolean> {
   if (isReadonly) await delay(300);
 
   await rutInput.click({ clickCount: 3 });
-  const cleanRut = rut.replace(/[.\-]/g, "");
+  const cleanRut = rut.replace(/[.-]/g, "");
   await rutInput.type(cleanRut, { delay: 80 });
 
   // Trigger Angular change detection
@@ -65,9 +72,14 @@ async function fillPassword(page: Page, password: string): Promise<boolean> {
   return true;
 }
 
-async function extractBalanceFromDashboard(page: Page, debugLog: string[]): Promise<number | undefined> {
+async function extractBalanceFromDashboard(
+  page: Page,
+  debugLog: string[],
+): Promise<number | undefined> {
   const balance = await page.evaluate(() => {
-    const productCards = document.querySelectorAll('[class*="product"], [class*="card"], [class*="cuenta"]');
+    const productCards = document.querySelectorAll(
+      '[class*="product"], [class*="card"], [class*="cuenta"]',
+    );
     for (const card of productCards) {
       const text = (card as HTMLElement).innerText || "";
       if (text.toLowerCase().includes("cuentarut") || text.toLowerCase().includes("cuenta rut")) {
@@ -98,7 +110,8 @@ async function extractBalanceFromDashboard(page: Page, debugLog: string[]): Prom
 
 async function extractMovements(page: Page): Promise<BankMovement[]> {
   const raw = await page.evaluate(() => {
-    const results: Array<{ date: string; description: string; amount: string; balance: string }> = [];
+    const results: Array<{ date: string; description: string; amount: string; balance: string }> =
+      [];
 
     // Strategy 1: Table with headers
     const tables = document.querySelectorAll("table");
@@ -106,19 +119,37 @@ async function extractMovements(page: Page): Promise<BankMovement[]> {
       const rows = Array.from(table.querySelectorAll("tr"));
       if (rows.length < 2) continue;
 
-      let dateIdx = -1, descIdx = -1, amountIdx = -1, saldoIdx = -1;
-      let cargoIdx = -1, abonoIdx = -1;
+      let dateIdx = -1,
+        descIdx = -1,
+        amountIdx = -1,
+        saldoIdx = -1;
+      let cargoIdx = -1,
+        abonoIdx = -1;
       for (const row of rows) {
         const ths = row.querySelectorAll("th");
         if (ths.length >= 3) {
-          const headers = Array.from(ths).map(h => (h as HTMLElement).innerText?.trim().toLowerCase());
-          dateIdx = headers.findIndex(h => h.includes("fecha"));
-          descIdx = headers.findIndex(h => h.includes("descripci") || h.includes("detalle") || h.includes("glosa"));
-          saldoIdx = headers.findIndex(h => h.includes("saldo"));
-          amountIdx = headers.findIndex(h => (h.includes("abono") && h.includes("cargo")) || h.includes("monto") || h.includes("importe"));
+          const headers = Array.from(ths).map((h) =>
+            (h as HTMLElement).innerText?.trim().toLowerCase(),
+          );
+          dateIdx = headers.findIndex((h) => h.includes("fecha"));
+          descIdx = headers.findIndex(
+            (h) => h.includes("descripci") || h.includes("detalle") || h.includes("glosa"),
+          );
+          saldoIdx = headers.findIndex((h) => h.includes("saldo"));
+          amountIdx = headers.findIndex(
+            (h) =>
+              (h.includes("abono") && h.includes("cargo")) ||
+              h.includes("monto") ||
+              h.includes("importe"),
+          );
           if (amountIdx < 0) {
-            cargoIdx = headers.findIndex(h => h === "cargo" || h === "cargos" || h.includes("débito"));
-            abonoIdx = headers.findIndex(h => h === "abono" || h === "abonos" || h.includes("crédito") || h.includes("depósito"));
+            cargoIdx = headers.findIndex(
+              (h) => h === "cargo" || h === "cargos" || h.includes("débito"),
+            );
+            abonoIdx = headers.findIndex(
+              (h) =>
+                h === "abono" || h === "abonos" || h.includes("crédito") || h.includes("depósito"),
+            );
           }
           if (dateIdx >= 0) break;
         }
@@ -129,9 +160,9 @@ async function extractMovements(page: Page): Promise<BankMovement[]> {
       for (const row of rows) {
         const cells = row.querySelectorAll("td");
         if (cells.length < 3) continue;
-        const texts = Array.from(cells).map(c => (c as HTMLElement).innerText?.trim());
+        const texts = Array.from(cells).map((c) => (c as HTMLElement).innerText?.trim());
         const dateText = texts[dateIdx] || "";
-        if (!/\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}/.test(dateText)) continue;
+        if (!/\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}/.test(dateText)) continue;
 
         let amount = "";
         if (amountIdx >= 0) {
@@ -154,14 +185,21 @@ async function extractMovements(page: Page): Promise<BankMovement[]> {
 
     // Strategy 2: Dashboard movement cards
     if (results.length === 0) {
-      const movRows = document.querySelectorAll('[class*="movimiento"], [class*="movement"], [class*="transaction"]');
+      const movRows = document.querySelectorAll(
+        '[class*="movimiento"], [class*="movement"], [class*="transaction"]',
+      );
       for (const el of movRows) {
         const text = (el as HTMLElement).innerText || "";
-        const dateMatch = text.match(/(\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4})/);
-        const amountMatch = text.match(/[+\-]?\$[\d.,]+/g);
+        const dateMatch = text.match(/(\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})/);
+        const amountMatch = text.match(/[+-]?\$[\d.,]+/g);
         if (dateMatch && amountMatch) {
-          const lines = text.split("\n").map(l => l.trim()).filter(Boolean);
-          const descLine = lines.find(l => !l.match(/^[+\-]?\$/) && !l.match(/^\d{1,2}[\/.\-]/) && l.length > 2);
+          const lines = text
+            .split("\n")
+            .map((l) => l.trim())
+            .filter(Boolean);
+          const descLine = lines.find(
+            (l) => !l.match(/^[+-]?\$/) && !l.match(/^\d{1,2}[/.-]/) && l.length > 2,
+          );
           results.push({
             date: dateMatch[1],
             description: descLine || "",
@@ -176,7 +214,7 @@ async function extractMovements(page: Page): Promise<BankMovement[]> {
   });
 
   return raw
-    .map(r => {
+    .map((r) => {
       const amount = parseChileanAmount(r.amount);
       if (amount === 0) return null;
       return {
@@ -213,7 +251,10 @@ async function scrapeBestado(
   // 2. Wait for login form
   debugLog.push("2. Waiting for login offcanvas...");
   try {
-    await page.waitForSelector(".msd-custom-sidenav__container #rut", { visible: true, timeout: 15000 });
+    await page.waitForSelector(".msd-custom-sidenav__container #rut", {
+      visible: true,
+      timeout: 15000,
+    });
   } catch {
     await clickByText(page, ["ingresar", "banca en línea", "login"]);
     await delay(3000);
@@ -226,14 +267,28 @@ async function scrapeBestado(
   progress("Ingresando RUT...");
   if (!(await fillRut(page, rut))) {
     const ss = await page.screenshot({ encoding: "base64" });
-    return { success: false, bank, accounts: [], error: "No se pudo llenar el RUT", screenshot: ss as string, debug: debugLog.join("\n") };
+    return {
+      success: false,
+      bank,
+      accounts: [],
+      error: "No se pudo llenar el RUT",
+      screenshot: ss as string,
+      debug: debugLog.join("\n"),
+    };
   }
 
   debugLog.push("4. Filling password...");
   progress("Ingresando clave...");
   if (!(await fillPassword(page, password))) {
     const ss = await page.screenshot({ encoding: "base64" });
-    return { success: false, bank, accounts: [], error: "No se pudo llenar la clave", screenshot: ss as string, debug: debugLog.join("\n") };
+    return {
+      success: false,
+      bank,
+      accounts: [],
+      error: "No se pudo llenar la clave",
+      screenshot: ss as string,
+      debug: debugLog.join("\n"),
+    };
   }
   await doSave(page, "03-credentials");
 
@@ -250,24 +305,46 @@ async function scrapeBestado(
     });
   }
 
-  try { await page.waitForNavigation({ waitUntil: "networkidle2", timeout: 30000 }); } catch { await delay(5000); }
+  try {
+    await page.waitForNavigation({ waitUntil: "networkidle2", timeout: 30000 });
+  } catch {
+    await delay(5000);
+  }
   await delay(3000);
   await closePopups(page);
   await doSave(page, "04-post-login");
 
   // Check login errors
   const loginError = await page.evaluate(() => {
-    const errorKeywords = ["contraseña", "clave incorrecta", "rut inválido", "credenciales", "bloqueado", "intente nuevamente", "reintente"];
-    const errorEls = document.querySelectorAll('[class*="error"], [class*="alert"], .input-messages');
+    const errorKeywords = [
+      "contraseña",
+      "clave incorrecta",
+      "rut inválido",
+      "credenciales",
+      "bloqueado",
+      "intente nuevamente",
+      "reintente",
+    ];
+    const errorEls = document.querySelectorAll(
+      '[class*="error"], [class*="alert"], .input-messages',
+    );
     for (const el of errorEls) {
       const text = (el as HTMLElement).innerText?.trim().toLowerCase();
-      if (text && errorKeywords.some(kw => text.includes(kw))) return (el as HTMLElement).innerText?.trim();
+      if (text && errorKeywords.some((kw) => text.includes(kw)))
+        return (el as HTMLElement).innerText?.trim();
     }
     return null;
   });
   if (loginError) {
     const ss = await page.screenshot({ encoding: "base64" });
-    return { success: false, bank, accounts: [], error: `Login fallido: ${loginError}`, screenshot: ss as string, debug: debugLog.join("\n") };
+    return {
+      success: false,
+      bank,
+      accounts: [],
+      error: `Login fallido: ${loginError}`,
+      screenshot: ss as string,
+      debug: debugLog.join("\n"),
+    };
   }
 
   // Dismiss promo modals
@@ -275,7 +352,10 @@ async function scrapeBestado(
     const btns = document.querySelectorAll("button, a");
     for (const btn of btns) {
       const text = (btn as HTMLElement).innerText?.trim().toLowerCase();
-      if (text === "no por ahora" || text === "cerrar" || text === "×") { (btn as HTMLElement).click(); break; }
+      if (text === "no por ahora" || text === "cerrar" || text === "×") {
+        (btn as HTMLElement).click();
+        break;
+      }
     }
   });
   await delay(1000);
@@ -293,11 +373,15 @@ async function scrapeBestado(
   // 7. Navigate to movements
   debugLog.push("7. Navigating to CuentaRUT movements...");
   progress("Navegando a movimientos CuentaRUT...");
-  let navigated = await page.evaluate(() => {
+  const navigated = await page.evaluate(() => {
     const links = document.querySelectorAll("a, button");
     for (const el of links) {
       const text = (el as HTMLElement).innerText?.trim().toLowerCase();
-      if (text === "ir a movimientos" || text === "ver movimientos" || text === "ver más movimientos") {
+      if (
+        text === "ir a movimientos" ||
+        text === "ver movimientos" ||
+        text === "ver más movimientos"
+      ) {
         (el as HTMLElement).click();
         return text;
       }
@@ -325,7 +409,7 @@ async function scrapeBestado(
   // 8. Extract movements with pagination
   debugLog.push("8. Extracting movements...");
   progress("Extrayendo movimientos...");
-  let movements = await extractMovements(page);
+  const movements = await extractMovements(page);
 
   for (let i = 0; i < 10; i++) {
     const hasMore = await page.evaluate(() => {
@@ -333,7 +417,13 @@ async function scrapeBestado(
       for (const btn of btns) {
         const text = (btn as HTMLElement).innerText?.trim().toLowerCase();
         const el = btn as HTMLButtonElement;
-        if ((text === "siguiente" || text === "ver más" || text === "cargar más" || text.includes("›")) && !el.disabled) {
+        if (
+          (text === "siguiente" ||
+            text === "ver más" ||
+            text === "cargar más" ||
+            text.includes("›")) &&
+          !el.disabled
+        ) {
           el.click();
           return true;
         }
@@ -353,9 +443,17 @@ async function scrapeBestado(
   progress(`Listo — ${deduplicated.length} movimientos totales`);
 
   await doSave(page, "07-final");
-  const ss = doScreenshots ? await page.screenshot({ encoding: "base64" }) as string : undefined;
+  const ss = doScreenshots
+    ? ((await page.screenshot({ encoding: "base64" })) as string)
+    : undefined;
 
-  return { success: true, bank, accounts: [{ balance, movements: deduplicated }], screenshot: ss, debug: debugLog.join("\n") };
+  return {
+    success: true,
+    bank,
+    accounts: [{ balance, movements: deduplicated }],
+    screenshot: ss,
+    debug: debugLog.join("\n"),
+  };
 }
 
 // ─── Export ──────────────────────────────────────────────────────

@@ -1,6 +1,6 @@
 import type { Page } from "puppeteer-core";
-import { delay, deduplicateMovements } from "../utils.js";
 import type { BankMovement } from "../types.js";
+import { deduplicateMovements, delay } from "../utils.js";
 
 export interface PaginationConfig {
   /** Max pages to iterate (default 25) */

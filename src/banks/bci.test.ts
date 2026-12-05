@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, expect, it } from "vitest";
 import { MOVEMENT_SOURCE } from "../types.js";
 import { normalizeBciApiMovements } from "./bci.js";
 
@@ -16,7 +16,12 @@ describe("normalizeBciApiMovements", () => {
   it("parses a cargo movement (tipo=C → negative amount)", () => {
     const capture = {
       movimientos: [
-        { fechaMovimiento: "2026-01-15T00:00:00", monto: "15990", tipo: "C", glosa: "Supermercado Lider" },
+        {
+          fechaMovimiento: "2026-01-15T00:00:00",
+          monto: "15990",
+          tipo: "C",
+          glosa: "Supermercado Lider",
+        },
       ],
     };
     const result = normalizeBciApiMovements([capture]);
@@ -30,7 +35,12 @@ describe("normalizeBciApiMovements", () => {
   it("parses an abono movement (tipo=A → positive amount)", () => {
     const capture = {
       movimientos: [
-        { fechaMovimiento: "2026-02-10T00:00:00", monto: "500000", tipo: "A", glosa: "Depósito sueldo" },
+        {
+          fechaMovimiento: "2026-02-10T00:00:00",
+          monto: "500000",
+          tipo: "A",
+          glosa: "Depósito sueldo",
+        },
       ],
     };
     const result = normalizeBciApiMovements([capture]);
@@ -81,9 +91,7 @@ describe("normalizeBciApiMovements", () => {
 
   it("accumulates movements across multiple captures", () => {
     const makeCapture = (glosa: string) => ({
-      movimientos: [
-        { fechaMovimiento: "2026-01-01T00:00:00", monto: "1000", tipo: "C", glosa },
-      ],
+      movimientos: [{ fechaMovimiento: "2026-01-01T00:00:00", monto: "1000", tipo: "C", glosa }],
     });
     const result = normalizeBciApiMovements([makeCapture("A"), makeCapture("B")]);
     expect(result).toHaveLength(2);

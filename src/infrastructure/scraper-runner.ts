@@ -1,11 +1,8 @@
 import type { ScrapeResult, ScraperOptions } from "../types.js";
 import { logout } from "../utils.js";
-import { launchBrowser, type BrowserOptions, type BrowserSession } from "./browser.js";
+import { type BrowserOptions, type BrowserSession, launchBrowser } from "./browser.js";
 
-export type ScrapeFn = (
-  session: BrowserSession,
-  options: ScraperOptions,
-) => Promise<ScrapeResult>;
+export type ScrapeFn = (session: BrowserSession, options: ScraperOptions) => Promise<ScrapeResult>;
 
 /**
  * Wraps the full scraper lifecycle:
@@ -55,7 +52,9 @@ export async function runScraper(
       try {
         const pages = await session.browser.pages();
         if (pages.length > 0) await logout(pages[pages.length - 1], session.debugLog);
-      } catch { /* best effort */ }
+      } catch {
+        /* best effort */
+      }
       await session.browser.close().catch(() => {});
     }
   }

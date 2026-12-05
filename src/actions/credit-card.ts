@@ -1,7 +1,7 @@
 import type { Page } from "puppeteer-core";
 import type { BankMovement } from "../types.js";
 import { MOVEMENT_SOURCE } from "../types.js";
-import { parseChileanAmount, normalizeDate, deduplicateMovements, delay } from "../utils.js";
+import { deduplicateMovements, delay, normalizeDate, parseChileanAmount } from "../utils.js";
 
 type TcTab = "unbilled" | "billed";
 
@@ -18,11 +18,7 @@ function isCreditCardCredit(description: string): boolean {
 }
 
 /** Click a TC tab by matching text content */
-export async function clickTcTab(
-  page: Page,
-  tabText: string,
-  delayMs = 3000,
-): Promise<boolean> {
+export async function clickTcTab(page: Page, tabText: string, delayMs = 3000): Promise<boolean> {
   const clicked = await page.evaluate((text: string) => {
     const items = Array.from(document.querySelectorAll("button, a, div, span"));
     for (const item of items) {
@@ -43,16 +39,17 @@ export async function clickTcTab(
  * Extract credit card movements from a table with Fecha/Detalle/Monto headers.
  * Determines sign based on cargo/abono columns or description heuristics.
  */
-export async function extractCreditCardMovements(
-  page: Page,
-  tab: TcTab,
-): Promise<BankMovement[]> {
+export async function extractCreditCardMovements(page: Page, tab: TcTab): Promise<BankMovement[]> {
   const raw = await page.evaluate(() => {
     const table = Array.from(document.querySelectorAll("table")).find((t) => {
       const headerText = Array.from(t.querySelectorAll("th"))
         .map((th) => (th as HTMLElement).innerText?.trim().toLowerCase() || "")
         .join("|");
-      return headerText.includes("fecha") && headerText.includes("detalle") && headerText.includes("monto");
+      return (
+        headerText.includes("fecha") &&
+        headerText.includes("detalle") &&
+        headerText.includes("monto")
+      );
     });
     if (!table) return [];
 
@@ -77,13 +74,13 @@ export async function extractCreditCardMovements(
       );
       if (cells.length < 2) continue;
 
-      const rawDate = dateIndex >= 0 ? (cells[dateIndex] || "") : "";
-      const hasDate = /^\d{1,2}[\/.\-]\d{1,2}([\/.\-]\d{2,4})?$/.test(rawDate);
+      const rawDate = dateIndex >= 0 ? cells[dateIndex] || "" : "";
+      const hasDate = /^\d{1,2}[/.-]\d{1,2}([/.-]\d{2,4})?$/.test(rawDate);
       const date = hasDate ? rawDate : lastDate;
       if (!date) continue;
       if (hasDate) lastDate = rawDate;
 
-      const description = detailIndex >= 0 ? (cells[detailIndex] || "") : "";
+      const description = detailIndex >= 0 ? cells[detailIndex] || "" : "";
       if (/saldo\s+inicial/i.test(description)) continue;
 
       let amount = "";
@@ -103,9 +100,7 @@ export async function extractCreditCardMovements(
   });
 
   const source =
-    tab === "unbilled"
-      ? MOVEMENT_SOURCE.credit_card_unbilled
-      : MOVEMENT_SOURCE.credit_card_billed;
+    tab === "unbilled" ? MOVEMENT_SOURCE.credit_card_unbilled : MOVEMENT_SOURCE.credit_card_billed;
 
   const movements = raw
     .map((row) => {

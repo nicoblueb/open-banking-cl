@@ -40,7 +40,9 @@ export async function setupPageDownload(page: Page, downloadDir: string): Promis
       });
       return;
     }
-  } catch { /* fall through */ }
+  } catch {
+    /* fall through */
+  }
 
   // Attempt 2: Page-level CDP (deprecated, but still works in Chrome < 130)
   const client = await page.createCDPSession();
@@ -90,7 +92,9 @@ export async function waitForDownloadedFile(
           return path.join(targetDir, file);
         }
       }
-    } catch { return null; }
+    } catch {
+      return null;
+    }
 
     // Check extra directories (e.g. ~/Downloads when CDP redirect fails)
     for (const { dir, before } of extraDirs) {
@@ -110,7 +114,9 @@ export async function waitForDownloadedFile(
             }
           }
         }
-      } catch { /* ignore inaccessible dirs */ }
+      } catch {
+        /* ignore inaccessible dirs */
+      }
     }
   }
 
@@ -130,5 +136,7 @@ function isCompleteDownload(filename: string, ext: string): boolean {
 export function cleanupTempDir(dir: string): void {
   try {
     fs.rmSync(dir, { recursive: true, force: true });
-  } catch { /* best-effort */ }
+  } catch {
+    /* best-effort */
+  }
 }

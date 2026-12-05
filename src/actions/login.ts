@@ -38,21 +38,20 @@ const GENERIC_PASSWORD_SELECTORS = [
   'input[placeholder*="contraseña"]',
 ];
 
-const GENERIC_SUBMIT_SELECTORS = [
-  'button[type="submit"]',
-  'input[type="submit"]',
-  "#btn_login",
-];
+const GENERIC_SUBMIT_SELECTORS = ['button[type="submit"]', 'input[type="submit"]', "#btn_login"];
 
 const DEFAULT_SUBMIT_TEXTS = ["ingresar", "entrar"];
 
 function formatRutValue(rut: string, format: LoginSelectors["rutFormat"]): string {
-  const clean = rut.replace(/[.\-]/g, "");
+  const clean = rut.replace(/[.-]/g, "");
   switch (format) {
-    case "clean": return clean;
-    case "dash": return clean.slice(0, -1) + "-" + clean.slice(-1);
+    case "clean":
+      return clean;
+    case "dash":
+      return clean.slice(0, -1) + "-" + clean.slice(-1);
     case "formatted":
-    default: return formatRut(rut);
+    default:
+      return formatRut(rut);
   }
 }
 
@@ -62,7 +61,7 @@ export async function fillRut(
   selectors?: LoginSelectors,
 ): Promise<boolean> {
   const formatted = formatRutValue(rut, selectors?.rutFormat);
-  const clean = rut.replace(/[.\-]/g, "");
+  const clean = rut.replace(/[.-]/g, "");
   const allSelectors = [...(selectors?.rutSelectors || []), ...GENERIC_RUT_SELECTORS];
 
   for (const sel of allSelectors) {
@@ -81,19 +80,23 @@ export async function fillRut(
 
   // Fallback: find first visible text input
   try {
-    return await context.evaluate((rutFormatted: string, rutClean: string) => {
-      const candidates = Array.from(document.querySelectorAll("input"));
-      for (const input of candidates) {
-        const el = input as HTMLInputElement;
-        if (el.offsetParent === null || el.disabled || el.type === "password") continue;
-        el.focus();
-        el.value = el.maxLength > 0 && el.maxLength <= 10 ? rutClean : rutFormatted;
-        el.dispatchEvent(new Event("input", { bubbles: true }));
-        el.dispatchEvent(new Event("change", { bubbles: true }));
-        return true;
-      }
-      return false;
-    }, formatted, clean);
+    return await context.evaluate(
+      (rutFormatted: string, rutClean: string) => {
+        const candidates = Array.from(document.querySelectorAll("input"));
+        for (const input of candidates) {
+          const el = input as HTMLInputElement;
+          if (el.offsetParent === null || el.disabled || el.type === "password") continue;
+          el.focus();
+          el.value = el.maxLength > 0 && el.maxLength <= 10 ? rutClean : rutFormatted;
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+          return true;
+        }
+        return false;
+      },
+      formatted,
+      clean,
+    );
   } catch {
     return false;
   }

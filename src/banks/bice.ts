@@ -1,9 +1,22 @@
 import type { Page } from "puppeteer-core";
-import type { BankMovement, BankScraper, ScrapeResult, ScraperOptions, CreditCardBalance, MovementSource } from "../types.js";
-import { MOVEMENT_SOURCE } from "../types.js";
-import { closePopups, delay, parseChileanAmount, normalizeDate, deduplicateMovements } from "../utils.js";
-import { runScraper } from "../infrastructure/scraper-runner.js";
 import type { BrowserSession } from "../infrastructure/browser.js";
+import { runScraper } from "../infrastructure/scraper-runner.js";
+import type {
+  BankMovement,
+  BankScraper,
+  CreditCardBalance,
+  MovementSource,
+  ScrapeResult,
+  ScraperOptions,
+} from "../types.js";
+import { MOVEMENT_SOURCE } from "../types.js";
+import {
+  closePopups,
+  deduplicateMovements,
+  delay,
+  normalizeDate,
+  parseChileanAmount,
+} from "../utils.js";
 
 // ─── BICE-specific constants ─────────────────────────────────────
 
@@ -27,12 +40,21 @@ async function login(
   const loginDropdown = await page.$("#login-dropdown");
   if (!loginDropdown) {
     const ss = await page.screenshot({ encoding: "base64" });
-    return { success: false, error: "No se encontró el botón de login (#login-dropdown)", screenshot: ss as string };
+    return {
+      success: false,
+      error: "No se encontró el botón de login (#login-dropdown)",
+      screenshot: ss as string,
+    };
   }
   await loginDropdown.click();
   await delay(1500);
 
-  try { await page.waitForSelector(".dropdown-menu.show", { timeout: 5000 }); } catch { await loginDropdown.click(); await delay(2000); }
+  try {
+    await page.waitForSelector(".dropdown-menu.show", { timeout: 5000 });
+  } catch {
+    await loginDropdown.click();
+    await delay(2000);
+  }
 
   debugLog.push("3. Clicking 'Personas'...");
   const personasLink = await page.$('a[data-click="Personas"]');
@@ -65,7 +87,11 @@ async function login(
     await loginPage.waitForSelector("#username", { timeout: 15000 });
   } catch {
     const ss = await loginPage.screenshot({ encoding: "base64" });
-    return { success: false, error: "No se cargó la página de login (timeout)", screenshot: ss as string };
+    return {
+      success: false,
+      error: "No se cargó la página de login (timeout)",
+      screenshot: ss as string,
+    };
   }
   await doSave(loginPage, "02-login-form");
 
@@ -73,16 +99,24 @@ async function login(
   const rutField = await loginPage.$("#username");
   if (!rutField) {
     const ss = await loginPage.screenshot({ encoding: "base64" });
-    return { success: false, error: "No se encontró campo de RUT (#username)", screenshot: ss as string };
+    return {
+      success: false,
+      error: "No se encontró campo de RUT (#username)",
+      screenshot: ss as string,
+    };
   }
   await rutField.click();
-  await rutField.type(rut.replace(/[.\-]/g, ""), { delay: 50 });
+  await rutField.type(rut.replace(/[.-]/g, ""), { delay: 50 });
 
   debugLog.push("6. Filling password...");
   const passField = await loginPage.$("#password");
   if (!passField) {
     const ss = await loginPage.screenshot({ encoding: "base64" });
-    return { success: false, error: "No se encontró campo de clave (#password)", screenshot: ss as string };
+    return {
+      success: false,
+      error: "No se encontró campo de clave (#password)",
+      screenshot: ss as string,
+    };
   }
   await passField.click();
   await passField.type(password, { delay: 50 });
@@ -94,7 +128,11 @@ async function login(
   if (submitBtn) await submitBtn.click();
   else await loginPage.keyboard.press("Enter");
 
-  try { await loginPage.waitForNavigation({ timeout: 20000 }); } catch { /* SPA */ }
+  try {
+    await loginPage.waitForNavigation({ timeout: 20000 });
+  } catch {
+    /* SPA */
+  }
   await delay(3000);
   await doSave(loginPage, "04-after-login");
 
@@ -104,7 +142,11 @@ async function login(
       return el ? (el as HTMLElement).innerText?.trim() : null;
     });
     const ss = await loginPage.screenshot({ encoding: "base64" });
-    return { success: false, error: `Error de login: ${errorText || "Credenciales inválidas"}`, screenshot: ss as string };
+    return {
+      success: false,
+      error: `Error de login: ${errorText || "Credenciales inválidas"}`,
+      screenshot: ss as string,
+    };
   }
 
   debugLog.push("8. Login OK!");
@@ -114,7 +156,12 @@ async function login(
 async function dismissAdPopup(page: Page, debugLog: string[]): Promise<void> {
   for (let i = 0; i < 8; i++) {
     const btn = await page.$("button.evg-btn-dismissal");
-    if (btn) { await btn.click(); debugLog.push("  Ad popup dismissed"); await delay(1000); return; }
+    if (btn) {
+      await btn.click();
+      debugLog.push("  Ad popup dismissed");
+      await delay(1000);
+      return;
+    }
     await delay(2000);
   }
 }
@@ -122,7 +169,8 @@ async function dismissAdPopup(page: Page, debugLog: string[]): Promise<void> {
 async function extractCurrentMonthMovements(page: Page): Promise<BankMovement[]> {
   const raw = await page.evaluate(() => {
     const rows = document.querySelectorAll("div.transaction-table__container table tbody tr");
-    const results: Array<{ date: string; category: string; description: string; amount: string }> = [];
+    const results: Array<{ date: string; category: string; description: string; amount: string }> =
+      [];
     for (const row of rows) {
       const cells = row.querySelectorAll("td");
       if (cells.length < 4) continue;
@@ -136,23 +184,37 @@ async function extractCurrentMonthMovements(page: Page): Promise<BankMovement[]>
     return results;
   });
 
-  return raw.map(r => {
-    const amountVal = parseChileanAmount(r.amount);
-    if (amountVal === 0) return null;
-    const amount = r.category.includes("cargo") ? -amountVal : amountVal;
-    return { date: normalizeDate(r.date), description: r.description, amount, balance: 0, source: MOVEMENT_SOURCE.account };
-  }).filter(Boolean) as BankMovement[];
+  return raw
+    .map((r) => {
+      const amountVal = parseChileanAmount(r.amount);
+      if (amountVal === 0) return null;
+      const amount = r.category.includes("cargo") ? -amountVal : amountVal;
+      return {
+        date: normalizeDate(r.date),
+        description: r.description,
+        amount,
+        balance: 0,
+        source: MOVEMENT_SOURCE.account,
+      };
+    })
+    .filter(Boolean) as BankMovement[];
 }
 
 async function extractHistoricalMovements(page: Page, debugLog: string[]): Promise<BankMovement[]> {
   const raw = await page.evaluate(() => {
-    const table = document.querySelector('table[aria-describedby="Tabla resumen de cartolas"]')
-      || document.querySelector("lib-credits-and-charges table")
-      || document.querySelector("ds-table table");
-    if (!table) return { rows: [] as Array<{ date: string; category: string; description: string; amount: string }>, found: false };
+    const table =
+      document.querySelector('table[aria-describedby="Tabla resumen de cartolas"]') ||
+      document.querySelector("lib-credits-and-charges table") ||
+      document.querySelector("ds-table table");
+    if (!table)
+      return {
+        rows: [] as Array<{ date: string; category: string; description: string; amount: string }>,
+        found: false,
+      };
 
     const rows = table.querySelectorAll("tbody tr");
-    const results: Array<{ date: string; category: string; description: string; amount: string }> = [];
+    const results: Array<{ date: string; category: string; description: string; amount: string }> =
+      [];
     for (const row of rows) {
       const cells = row.querySelectorAll("td");
       if (cells.length < 5) continue;
@@ -166,20 +228,34 @@ async function extractHistoricalMovements(page: Page, debugLog: string[]): Promi
     return { rows: results, found: true };
   });
 
-  if (!raw.found) { debugLog.push("  Historical table not found"); return []; }
+  if (!raw.found) {
+    debugLog.push("  Historical table not found");
+    return [];
+  }
 
-  return raw.rows.map(r => {
-    const amountVal = parseChileanAmount(r.amount);
-    if (amountVal === 0) return null;
-    const amount = r.category.includes("cargo") ? -amountVal : amountVal;
-    return { date: normalizeDate(r.date), description: r.description, amount, balance: 0, source: MOVEMENT_SOURCE.account };
-  }).filter(Boolean) as BankMovement[];
+  return raw.rows
+    .map((r) => {
+      const amountVal = parseChileanAmount(r.amount);
+      if (amountVal === 0) return null;
+      const amount = r.category.includes("cargo") ? -amountVal : amountVal;
+      return {
+        date: normalizeDate(r.date),
+        description: r.description,
+        amount,
+        balance: 0,
+        source: MOVEMENT_SOURCE.account,
+      };
+    })
+    .filter(Boolean) as BankMovement[];
 }
 
-async function bicePaginate(page: Page, extractFn: (page: Page) => Promise<BankMovement[]>): Promise<BankMovement[]> {
+async function bicePaginate(
+  page: Page,
+  extractFn: (page: Page) => Promise<BankMovement[]>,
+): Promise<BankMovement[]> {
   const all: BankMovement[] = [];
   for (let i = 0; i < 50; i++) {
-    all.push(...await extractFn(page));
+    all.push(...(await extractFn(page)));
     const isDisabled = await page.evaluate(() => {
       const buttons = document.querySelectorAll("button");
       for (const btn of buttons) {
@@ -193,7 +269,10 @@ async function bicePaginate(page: Page, extractFn: (page: Page) => Promise<BankM
       const buttons = document.querySelectorAll("button");
       for (const btn of buttons) {
         const span = btn.querySelector("span");
-        if (span?.textContent?.trim() === "Siguiente") { btn.click(); return; }
+        if (span?.textContent?.trim() === "Siguiente") {
+          btn.click();
+          return;
+        }
       }
     });
     await delay(3000);
@@ -217,7 +296,10 @@ async function selectPeriod(page: Page, periodIndex: number, debugLog: string[])
     return label;
   }, periodIndex);
 
-  if (!periodLabel) { debugLog.push(`  Period index ${periodIndex} not available`); return false; }
+  if (!periodLabel) {
+    debugLog.push(`  Period index ${periodIndex} not available`);
+    return false;
+  }
   debugLog.push(`  Selected period: ${periodLabel}`);
 
   await page.evaluate(() => {
@@ -245,13 +327,19 @@ async function navigateToTcMovements(page: Page, debugLog: string[]): Promise<bo
 
       // Wait for data to actually render (not just skeleton)
       try {
-        await page.waitForSelector("app-progression-chart h4.chart-title, span.transaction-amount", {
-          timeout: 15000,
-        });
+        await page.waitForSelector(
+          "app-progression-chart h4.chart-title, span.transaction-amount",
+          {
+            timeout: 15000,
+          },
+        );
       } catch {
         // Data didn't load in time, retry
         debugLog.push(`TC: Data didn't render after 15s`);
-        if (attempt < 3) { await delay(2000); continue; }
+        if (attempt < 3) {
+          await delay(2000);
+          continue;
+        }
       }
       await delay(2000);
 
@@ -266,7 +354,9 @@ async function navigateToTcMovements(page: Page, debugLog: string[]): Promise<bo
       });
 
       if (pageText.hasCard || pageText.hasCupo || pageText.hasMovements) {
-        debugLog.push(`TC: Direct URL navigation OK (card=${pageText.hasCard}, cupo=${pageText.hasCupo}, mov=${pageText.hasMovements})`);
+        debugLog.push(
+          `TC: Direct URL navigation OK (card=${pageText.hasCard}, cupo=${pageText.hasCupo}, mov=${pageText.hasMovements})`,
+        );
         return true;
       }
       debugLog.push(`TC: Page loaded but no TC content detected yet`);
@@ -309,7 +399,9 @@ async function navigateToTcMovements(page: Page, debugLog: string[]): Promise<bo
       timeout: 15000,
     });
     await delay(3000);
-  } catch { /* ignore */ }
+  } catch {
+    /* ignore */
+  }
 
   // Click "Tarjetas de Crédito" sidebar item
   if (!(await clickByText("Tarjetas de Crédito"))) {
@@ -336,7 +428,10 @@ async function navigateToTcMovements(page: Page, debugLog: string[]): Promise<bo
   return true;
 }
 
-async function extractCreditCardInfo(page: Page, debugLog: string[]): Promise<{ balance?: CreditCardBalance; movements: BankMovement[] }> {
+async function extractCreditCardInfo(
+  page: Page,
+  debugLog: string[],
+): Promise<{ balance?: CreditCardBalance; movements: BankMovement[] }> {
   const data = await page.evaluate(() => {
     const result: {
       label?: string;
@@ -371,7 +466,10 @@ async function extractCreditCardInfo(page: Page, debugLog: string[]): Promise<{ 
 
     // Cupo info — extract from app-progression-chart elements (Nacional/Internacional)
     const parseAmount = (text: string): number | undefined => {
-      const clean = text.replace(/[^0-9,.-]/g, "").replace(/\./g, "").replace(",", ".");
+      const clean = text
+        .replace(/[^0-9,.-]/g, "")
+        .replace(/\./g, "")
+        .replace(",", ".");
       const num = parseFloat(clean);
       return isNaN(num) ? undefined : Math.round(num);
     };
@@ -413,7 +511,11 @@ async function extractCreditCardInfo(page: Page, debugLog: string[]): Promise<{ 
     label: data.label || "Tarjeta de Crédito BICE",
   };
 
-  if (data.nationalUsed !== undefined || data.nationalAvailable !== undefined || data.nationalTotal !== undefined) {
+  if (
+    data.nationalUsed !== undefined ||
+    data.nationalAvailable !== undefined ||
+    data.nationalTotal !== undefined
+  ) {
     ccBalance.national = {
       used: data.nationalUsed || 0,
       available: data.nationalAvailable || 0,
@@ -421,7 +523,11 @@ async function extractCreditCardInfo(page: Page, debugLog: string[]): Promise<{ 
     };
   }
 
-  if (data.internationalUsed !== undefined || data.internationalAvailable !== undefined || data.internationalTotal !== undefined) {
+  if (
+    data.internationalUsed !== undefined ||
+    data.internationalAvailable !== undefined ||
+    data.internationalTotal !== undefined
+  ) {
     ccBalance.international = {
       used: data.internationalUsed || 0,
       available: data.internationalAvailable || 0,
@@ -433,14 +539,24 @@ async function extractCreditCardInfo(page: Page, debugLog: string[]): Promise<{ 
   if (data.billingPeriod) ccBalance.billingPeriod = data.billingPeriod;
   if (data.nextBillingDate) ccBalance.nextBillingDate = data.nextBillingDate;
 
-  debugLog.push(`TC: Card=${ccBalance.label}, Nacional used=${ccBalance.national?.used}, Intl used=${ccBalance.international?.used}`);
+  debugLog.push(
+    `TC: Card=${ccBalance.label}, Nacional used=${ccBalance.national?.used}, Intl used=${ccBalance.international?.used}`,
+  );
 
   return { balance: ccBalance, movements: [] };
 }
 
-async function extractTcMovementsFromPage(page: Page, source: MovementSource): Promise<BankMovement[]> {
+async function extractTcMovementsFromPage(
+  page: Page,
+  source: MovementSource,
+): Promise<BankMovement[]> {
   const raw = await page.evaluate(() => {
-    const results: Array<{ date: string; description: string; amount: string; installments: string }> = [];
+    const results: Array<{
+      date: string;
+      description: string;
+      amount: string;
+      installments: string;
+    }> = [];
 
     // Use app-transaction-row elements (BICE's actual DOM structure)
     const rows = document.querySelectorAll("app-transaction-row");
@@ -452,7 +568,9 @@ async function extractTcMovementsFromPage(page: Page, source: MovementSource): P
       if (!/^\d{1,2}\s/.test(date)) continue;
 
       // Description: div.transaction-detail
-      const descEl = row.querySelector("div.transaction-detail, div.transaction-detail.transaction-state");
+      const descEl = row.querySelector(
+        "div.transaction-detail, div.transaction-detail.transaction-state",
+      );
       const description = descEl?.textContent?.trim() || "";
 
       // Installments: div.transaction-installments
@@ -551,7 +669,14 @@ async function scrapeBice(session: BrowserSession, options: ScraperOptions): Pro
   progress("Abriendo sitio del banco...");
   const loginResult = await login(page, rut, password, debugLog, doSave);
   if (!loginResult.success) {
-    return { success: false, bank, accounts: [], error: loginResult.error, screenshot: loginResult.screenshot, debug: debugLog.join("\n") };
+    return {
+      success: false,
+      bank,
+      accounts: [],
+      error: loginResult.error,
+      screenshot: loginResult.screenshot,
+      debug: debugLog.join("\n"),
+    };
   }
 
   progress("Sesión iniciada correctamente");
@@ -568,7 +693,9 @@ async function scrapeBice(session: BrowserSession, options: ScraperOptions): Pro
     const val = parseInt(text.replace(/[^0-9]/g, ""), 10);
     return isNaN(val) ? undefined : val;
   });
-  debugLog.push(`  Balance: ${balance !== undefined ? `$${balance.toLocaleString("es-CL")}` : "not found"}`);
+  debugLog.push(
+    `  Balance: ${balance !== undefined ? `$${balance.toLocaleString("es-CL")}` : "not found"}`,
+  );
 
   // Navigate to movements
   progress("Navegando a movimientos...");
@@ -576,10 +703,21 @@ async function scrapeBice(session: BrowserSession, options: ScraperOptions): Pro
   const link = await activePage.$("a.ultimosMov");
   if (!link) {
     const ss = await activePage.screenshot({ encoding: "base64" });
-    return { success: false, bank, accounts: [], error: "No se pudo navegar a movimientos", screenshot: ss as string, debug: debugLog.join("\n") };
+    return {
+      success: false,
+      bank,
+      accounts: [],
+      error: "No se pudo navegar a movimientos",
+      screenshot: ss as string,
+      debug: debugLog.join("\n"),
+    };
   }
   await link.click();
-  try { await activePage.waitForSelector("div.transaction-table__container", { timeout: 15000 }); } catch { /* timeout */ }
+  try {
+    await activePage.waitForSelector("div.transaction-table__container", { timeout: 15000 });
+  } catch {
+    /* timeout */
+  }
   await delay(2000);
   await doSave(activePage, "05-movements-page");
 
@@ -597,16 +735,27 @@ async function scrapeBice(session: BrowserSession, options: ScraperOptions): Pro
     const clicked = await activePage.evaluate(() => {
       const links = document.querySelectorAll("div.transactions-summary__link");
       for (const link of links) {
-        if ((link as HTMLElement).innerText?.includes("Revisar periodos anteriores")) { (link as HTMLElement).click(); return true; }
+        if ((link as HTMLElement).innerText?.includes("Revisar periodos anteriores")) {
+          (link as HTMLElement).click();
+          return true;
+        }
       }
       return false;
     });
 
     if (clicked) {
-      try { await activePage.waitForSelector('ds-dropdown[toplabel="Elige un periodo"]', { timeout: 10000 }); } catch { /* timeout */ }
+      try {
+        await activePage.waitForSelector('ds-dropdown[toplabel="Elige un periodo"]', {
+          timeout: 10000,
+        });
+      } catch {
+        /* timeout */
+      }
       await delay(2000);
 
-      const firstMovements = await bicePaginate(activePage, (p) => extractHistoricalMovements(p, debugLog));
+      const firstMovements = await bicePaginate(activePage, (p) =>
+        extractHistoricalMovements(p, debugLog),
+      );
       debugLog.push(`  Period 1: ${firstMovements.length} movements`);
       movements.push(...firstMovements);
 
@@ -649,7 +798,10 @@ async function scrapeBice(session: BrowserSession, options: ScraperOptions): Pro
     }
 
     // Extract unbilled movements (default tab: "Movimientos no facturados")
-    const unbilled = await extractTcMovementsFromPage(activePage, MOVEMENT_SOURCE.credit_card_unbilled);
+    const unbilled = await extractTcMovementsFromPage(
+      activePage,
+      MOVEMENT_SOURCE.credit_card_unbilled,
+    );
     debugLog.push(`TC: Unbilled movements: ${unbilled.length}`);
     movements.push(...unbilled);
 
@@ -670,7 +822,10 @@ async function scrapeBice(session: BrowserSession, options: ScraperOptions): Pro
             break;
           }
           await delay(2000);
-          const billed = await extractTcMovementsFromPage(activePage, MOVEMENT_SOURCE.credit_card_billed);
+          const billed = await extractTcMovementsFromPage(
+            activePage,
+            MOVEMENT_SOURCE.credit_card_billed,
+          );
           debugLog.push(`TC: Billed period ${i + 1}: ${billed.length} movements`);
           movements.push(...billed);
         }
@@ -681,13 +836,24 @@ async function scrapeBice(session: BrowserSession, options: ScraperOptions): Pro
   }
 
   const finalMovements = deduplicateMovements(movements);
-  debugLog.push(`  Final total: ${finalMovements.length} movements (${deduplicated.length} account + ${finalMovements.length - deduplicated.length} TC)`);
+  debugLog.push(
+    `  Final total: ${finalMovements.length} movements (${deduplicated.length} account + ${finalMovements.length - deduplicated.length} TC)`,
+  );
   progress(`Listo — ${finalMovements.length} movimientos totales`);
 
   await doSave(activePage, "07-final");
-  const ss = doScreenshots ? (await activePage.screenshot({ encoding: "base64", fullPage: true })) as string : undefined;
+  const ss = doScreenshots
+    ? ((await activePage.screenshot({ encoding: "base64", fullPage: true })) as string)
+    : undefined;
 
-  return { success: true, bank, accounts: [{ balance: balance || undefined, movements: finalMovements }], creditCards: creditCards, screenshot: ss, debug: debugLog.join("\n") };
+  return {
+    success: true,
+    bank,
+    accounts: [{ balance: balance || undefined, movements: finalMovements }],
+    creditCards: creditCards,
+    screenshot: ss,
+    debug: debugLog.join("\n"),
+  };
 }
 
 // ─── Export ──────────────────────────────────────────────────────

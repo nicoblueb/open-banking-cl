@@ -1,7 +1,7 @@
 import type { Frame, Page } from "puppeteer-core";
 import type { BankMovement, MovementSource } from "../types.js";
 import { MOVEMENT_SOURCE } from "../types.js";
-import { parseChileanAmount, normalizeDate, deduplicateMovements } from "../utils.js";
+import { deduplicateMovements, normalizeDate, parseChileanAmount } from "../utils.js";
 
 type ExtractionContext = Page | Frame;
 
@@ -17,11 +17,10 @@ export interface RawMovement {
  * Looks for tables with Fecha/Cargo/Abono/Saldo-style headers.
  * Falls back to card/list extraction if no tables found.
  */
-export async function extractRawMovements(
-  ctx: ExtractionContext,
-): Promise<RawMovement[]> {
+export async function extractRawMovements(ctx: ExtractionContext): Promise<RawMovement[]> {
   return await ctx.evaluate(() => {
-    const results: Array<{ date: string; description: string; amount: string; balance: string }> = [];
+    const results: Array<{ date: string; description: string; amount: string; balance: string }> =
+      [];
 
     // Strategy 1: Traditional tables
     const tables = Array.from(document.querySelectorAll("table"));
@@ -71,12 +70,12 @@ export async function extractRawMovements(
 
         const values = Array.from(cells).map((c) => (c as HTMLElement).innerText?.trim() || "");
         const rawDate = values[dateIndex] || "";
-        const hasDate = /^\d{1,2}[\/.\-]\d{1,2}([\/.\-]\d{2,4})?$/.test(rawDate);
+        const hasDate = /^\d{1,2}[/.-]\d{1,2}([/.-]\d{2,4})?$/.test(rawDate);
         const date = hasDate ? rawDate : lastDate;
         if (!date) continue;
         if (hasDate) lastDate = rawDate;
 
-        const description = descriptionIndex >= 0 ? (values[descriptionIndex] || "") : "";
+        const description = descriptionIndex >= 0 ? values[descriptionIndex] || "" : "";
 
         let amount = "";
         if (cargoIndex >= 0 && values[cargoIndex]) {
@@ -87,7 +86,7 @@ export async function extractRawMovements(
           amount = values[amountIndex] || "";
         }
 
-        const balance = balanceIndex >= 0 ? (values[balanceIndex] || "") : "";
+        const balance = balanceIndex >= 0 ? values[balanceIndex] || "" : "";
         if (!amount) continue;
 
         results.push({ date, description, amount, balance });
@@ -101,19 +100,19 @@ export async function extractRawMovements(
       );
       for (const card of cards) {
         const text = (card as HTMLElement).innerText || "";
-        const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+        const lines = text
+          .split("\n")
+          .map((l) => l.trim())
+          .filter(Boolean);
         if (lines.length < 3 || lines.length > 10) continue;
 
-        const date = lines.find((l) => /\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}/.test(l));
+        const date = lines.find((l) => /\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}/.test(l));
         const amount = lines.find((l) => /[$]\s*[\d.]+/.test(l));
         if (!date || !amount) continue;
 
-        const description =
-          lines.find((l) => l !== date && l !== amount && l.length > 3) || "";
+        const description = lines.find((l) => l !== date && l !== amount && l.length > 3) || "";
         const balance =
-          lines.find(
-            (l) => l.toLowerCase().includes("saldo") && /[$]\s*[\d.]+/.test(l),
-          ) || "";
+          lines.find((l) => l.toLowerCase().includes("saldo") && /[$]\s*[\d.]+/.test(l)) || "";
 
         const normalizedAmount =
           text.toLowerCase().includes("cargo") ||
@@ -132,10 +131,7 @@ export async function extractRawMovements(
 }
 
 /** Parse raw extracted data into typed BankMovement objects */
-export function parseRawMovements(
-  raw: RawMovement[],
-  source: MovementSource,
-): BankMovement[] {
+export function parseRawMovements(raw: RawMovement[], source: MovementSource): BankMovement[] {
   const parsed = raw
     .map((m) => {
       const amount = parseChileanAmount(m.amount);
@@ -155,9 +151,7 @@ export function parseRawMovements(
 }
 
 /** Extract account movements (table + card strategies) and return typed results */
-export async function extractAccountMovements(
-  ctx: ExtractionContext,
-): Promise<BankMovement[]> {
+export async function extractAccountMovements(ctx: ExtractionContext): Promise<BankMovement[]> {
   const raw = await extractRawMovements(ctx);
   return parseRawMovements(raw, MOVEMENT_SOURCE.account);
 }

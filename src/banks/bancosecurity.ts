@@ -1,11 +1,17 @@
 import type { Page } from "puppeteer-core";
+import { detectLoginError, fillPassword, fillRut } from "../actions/login.js";
+import { dismissBanners } from "../actions/navigation.js";
+import type { BrowserSession } from "../infrastructure/browser.js";
+import { runScraper } from "../infrastructure/scraper-runner.js";
 import type { BankMovement, BankScraper, ScrapeResult, ScraperOptions } from "../types.js";
 import { MOVEMENT_SOURCE } from "../types.js";
-import { closePopups, delay, parseChileanAmount, normalizeDate, deduplicateMovements } from "../utils.js";
-import { runScraper } from "../infrastructure/scraper-runner.js";
-import type { BrowserSession } from "../infrastructure/browser.js";
-import { fillRut, fillPassword, detectLoginError } from "../actions/login.js";
-import { dismissBanners } from "../actions/navigation.js";
+import {
+  closePopups,
+  deduplicateMovements,
+  delay,
+  normalizeDate,
+  parseChileanAmount,
+} from "../utils.js";
 
 // ─── Constants ────────────────────────────────────────────────────
 
@@ -23,7 +29,14 @@ const LOGIN_SELECTORS = {
 
 async function waitForDashboard(page: Page): Promise<void> {
   const start = Date.now();
-  const keywords = ["cartola", "movimientos", "cuenta corriente", "mi cuenta", "saldo", "bienvenido"];
+  const keywords = [
+    "cartola",
+    "movimientos",
+    "cuenta corriente",
+    "mi cuenta",
+    "saldo",
+    "bienvenido",
+  ];
   while (Date.now() - start < 20000) {
     const found = await page.evaluate((kws: string[]) => {
       const text = document.body?.innerText?.toLowerCase() || "";
@@ -35,19 +48,36 @@ async function waitForDashboard(page: Page): Promise<void> {
 }
 
 /** Finds an element by visible text and clicks it with Puppeteer's native click (triggers real browser events). */
-async function nativeClick(page: Page, texts: string[], selectors = "a, button, li, span, [role='menuitem']"): Promise<string | null> {
+async function nativeClick(
+  page: Page,
+  texts: string[],
+  selectors = "a, button, li, span, [role='menuitem']",
+): Promise<string | null> {
   // First locate the element and get its bounding box
-  const result = await page.evaluate((txts: string[], sels: string) => {
-    for (const el of Array.from(document.querySelectorAll(sels))) {
-      const text = (el as HTMLElement).innerText?.trim().toLowerCase() || "";
-      if (txts.some((t) => text === t || text.includes(t)) && text.length < 80 && (el as HTMLElement).offsetParent !== null) {
-        const rect = (el as HTMLElement).getBoundingClientRect();
-        const href = (el as HTMLAnchorElement).href || null;
-        return { text: (el as HTMLElement).innerText.trim().slice(0, 40), x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, href };
+  const result = await page.evaluate(
+    (txts: string[], sels: string) => {
+      for (const el of Array.from(document.querySelectorAll(sels))) {
+        const text = (el as HTMLElement).innerText?.trim().toLowerCase() || "";
+        if (
+          txts.some((t) => text === t || text.includes(t)) &&
+          text.length < 80 &&
+          (el as HTMLElement).offsetParent !== null
+        ) {
+          const rect = (el as HTMLElement).getBoundingClientRect();
+          const href = (el as HTMLAnchorElement).href || null;
+          return {
+            text: (el as HTMLElement).innerText.trim().slice(0, 40),
+            x: rect.x + rect.width / 2,
+            y: rect.y + rect.height / 2,
+            href,
+          };
+        }
       }
-    }
-    return null;
-  }, texts, selectors);
+      return null;
+    },
+    texts,
+    selectors,
+  );
   if (!result) return null;
   // Navigate directly if it's a link, otherwise use native mouse click
   if (result.href && !result.href.startsWith("javascript")) {
@@ -77,7 +107,13 @@ async function navigateToMovements(page: Page, debugLog: string[]): Promise<void
   }
 
   // Fallback: try other movement-related links
-  const fallbacks = ["movimientos", "últimos movimientos", "ver movimientos", "cartola histórica", "cartola"];
+  const fallbacks = [
+    "movimientos",
+    "últimos movimientos",
+    "ver movimientos",
+    "cartola histórica",
+    "cartola",
+  ];
   for (const target of fallbacks) {
     const c = await nativeClick(page, [target]);
     if (c) {
@@ -90,25 +126,38 @@ async function navigateToMovements(page: Page, debugLog: string[]): Promise<void
   debugLog.push("  (no movement link found)");
 }
 
-async function extractFromContext(ctx: { evaluate: Page["evaluate"] }): Promise<Array<{ date: string; description: string; amount: string; balance: string }>> {
+async function extractFromContext(ctx: {
+  evaluate: Page["evaluate"];
+}): Promise<Array<{ date: string; description: string; amount: string; balance: string }>> {
   return ctx.evaluate(() => {
-    const results: Array<{ date: string; description: string; amount: string; balance: string }> = [];
+    const results: Array<{ date: string; description: string; amount: string; balance: string }> =
+      [];
 
     for (const table of Array.from(document.querySelectorAll("table"))) {
       const rows = Array.from(table.querySelectorAll("tr"));
       if (rows.length < 2) continue;
 
       // Accept headers in <th> OR <td> (Banco Security uses <td> for headers)
-      let dateIndex = -1, descIndex = -1, cargoIndex = -1, abonoIndex = -1, balanceIndex = -1;
+      let dateIndex = -1,
+        descIndex = -1,
+        cargoIndex = -1,
+        abonoIndex = -1,
+        balanceIndex = -1;
       for (const row of rows) {
         const cells = Array.from(row.querySelectorAll("th, td"));
         if (cells.length < 3) continue;
         const ht = cells.map((c) => (c as HTMLElement).innerText?.trim().toLowerCase() || "");
         if (!ht.some((h) => h === "fecha" || h.startsWith("fecha"))) continue;
-        dateIndex    = ht.findIndex((h) => h === "fecha" || h.startsWith("fecha"));
-        descIndex    = ht.findIndex((h) => h.includes("descrip") || h.includes("detalle") || h.includes("glosa"));
-        cargoIndex   = ht.findIndex((h) => h.includes("cargo") || h.includes("débito") || h.includes("debito"));
-        abonoIndex   = ht.findIndex((h) => h.includes("abono") || h.includes("crédito") || h.includes("credito"));
+        dateIndex = ht.findIndex((h) => h === "fecha" || h.startsWith("fecha"));
+        descIndex = ht.findIndex(
+          (h) => h.includes("descrip") || h.includes("detalle") || h.includes("glosa"),
+        );
+        cargoIndex = ht.findIndex(
+          (h) => h.includes("cargo") || h.includes("débito") || h.includes("debito"),
+        );
+        abonoIndex = ht.findIndex(
+          (h) => h.includes("abono") || h.includes("crédito") || h.includes("credito"),
+        );
         balanceIndex = ht.findIndex((h) => h === "saldo" || h.includes("saldo"));
         break;
       }
@@ -119,14 +168,14 @@ async function extractFromContext(ctx: { evaluate: Page["evaluate"] }): Promise<
         if (cells.length < 3) continue;
         const values = cells.map((c) => (c as HTMLElement).innerText?.trim() || "");
         const rawDate = values[dateIndex] || "";
-        if (!/\d{1,2}[\/.\-]\d{1,2}/.test(rawDate)) continue;
+        if (!/\d{1,2}[/.-]\d{1,2}/.test(rawDate)) continue;
         const description = descIndex >= 0 ? values[descIndex] || "" : "";
-        const cargo  = cargoIndex >= 0  ? values[cargoIndex].replace(/[^\d.,]/g, "")  : "";
-        const abono  = abonoIndex >= 0  ? values[abonoIndex].replace(/[^\d.,]/g, "")  : "";
+        const cargo = cargoIndex >= 0 ? values[cargoIndex].replace(/[^\d.,]/g, "") : "";
+        const abono = abonoIndex >= 0 ? values[abonoIndex].replace(/[^\d.,]/g, "") : "";
         const balance = balanceIndex >= 0 ? values[balanceIndex] || "" : "";
         let amount = "";
-        if (cargo)       amount = "-" + cargo;
-        else if (abono)  amount = abono;
+        if (cargo) amount = "-" + cargo;
+        else if (abono) amount = abono;
         if (!amount) continue;
         results.push({ date: rawDate, description, amount, balance });
       }
@@ -142,10 +191,15 @@ async function extractMovements(page: Page): Promise<BankMovement[]> {
   // Search main frame + all iframes (movements table is often in an iframe)
   const contexts: Array<{ evaluate: Page["evaluate"] }> = [page];
   for (const frame of page.frames()) {
-    if (frame !== page.mainFrame()) contexts.push(frame as unknown as { evaluate: Page["evaluate"] });
+    if (frame !== page.mainFrame())
+      contexts.push(frame as unknown as { evaluate: Page["evaluate"] });
   }
   for (const ctx of contexts) {
-    try { allRaw.push(...(await extractFromContext(ctx))); } catch { /* detached */ }
+    try {
+      allRaw.push(...(await extractFromContext(ctx)));
+    } catch {
+      /* detached */
+    }
   }
 
   const seen = new Set<string>();
@@ -178,8 +232,20 @@ async function paginate(page: Page, debugLog: string[]): Promise<BankMovement[]>
     const nextClicked = await page.evaluate(() => {
       for (const btn of Array.from(document.querySelectorAll("button, a, [role='button']"))) {
         const text = (btn as HTMLElement).innerText?.trim().toLowerCase() || "";
-        if (!text.includes("siguiente") && !text.includes("ver más") && !text.includes("mostrar más") && text !== "›" && text !== ">") continue;
-        if ((btn as HTMLButtonElement).disabled || btn.getAttribute("aria-disabled") === "true" || btn.classList.contains("disabled")) return false;
+        if (
+          !text.includes("siguiente") &&
+          !text.includes("ver más") &&
+          !text.includes("mostrar más") &&
+          text !== "›" &&
+          text !== ">"
+        )
+          continue;
+        if (
+          (btn as HTMLButtonElement).disabled ||
+          btn.getAttribute("aria-disabled") === "true" ||
+          btn.classList.contains("disabled")
+        )
+          return false;
         (btn as HTMLElement).click();
         return true;
       }
@@ -188,7 +254,10 @@ async function paginate(page: Page, debugLog: string[]): Promise<BankMovement[]>
     if (!nextClicked) break;
     await delay(3000);
     const urlAfter = page.url();
-    if (urlBefore !== urlAfter) { debugLog.push("  Pagination stopped: URL changed"); break; }
+    if (urlBefore !== urlAfter) {
+      debugLog.push("  Pagination stopped: URL changed");
+      break;
+    }
     debugLog.push(`  Pagination: page ${i + 2}`);
   }
   return deduplicateMovements(all);
@@ -210,16 +279,16 @@ function parseTxtMovements(txt: string): BankMovement[] {
     const line = rawLine.replace(/\r$/, "");
     if (!line.startsWith("2")) continue;
     // date: chars 1-10, desc: 11-60, doc: 61-69, type: 70, "+": 71, rest: amounts
-    const rawDate    = line.slice(1, 11).trim();     // "DD/MM/YYYY"
-    const rawDesc    = line.slice(11, 61).trim();
-    const typeChar   = line.slice(70, 71);            // "C" or "A"
-    const rest       = line.slice(72);                // "+       48000,00    16588418,00"
+    const rawDate = line.slice(1, 11).trim(); // "DD/MM/YYYY"
+    const rawDesc = line.slice(11, 61).trim();
+    const typeChar = line.slice(70, 71); // "C" or "A"
+    const rest = line.slice(72); // "+       48000,00    16588418,00"
     if (!/\d{1,2}\/\d{1,2}\/\d{4}/.test(rawDate)) continue;
 
     // rest contains two Chilean amounts separated by whitespace
     const parts = rest.trim().split(/\s+/);
     if (parts.length < 1) continue;
-    const rawAmount  = parts[0];
+    const rawAmount = parts[0];
     const rawBalance = parts[1] ?? "";
 
     let amount = parseChileanAmount(rawAmount);
@@ -228,11 +297,11 @@ function parseTxtMovements(txt: string): BankMovement[] {
     else amount = Math.abs(amount);
 
     movements.push({
-      date:        normalizeDate(rawDate),
+      date: normalizeDate(rawDate),
       description: rawDesc,
       amount,
-      balance:     rawBalance ? parseChileanAmount(rawBalance) : 0,
-      source:      MOVEMENT_SOURCE.account,
+      balance: rawBalance ? parseChileanAmount(rawBalance) : 0,
+      source: MOVEMENT_SOURCE.account,
     } as BankMovement);
   }
   return movements;
@@ -242,7 +311,11 @@ function parseTxtMovements(txt: string): BankMovement[] {
  * Navigates to Cartola histórica, reads the month select options,
  * and fetches TXT content for up to `months` historical periods.
  */
-async function fetchHistoricalMonths(page: Page, months: number, debugLog: string[]): Promise<BankMovement[]> {
+async function fetchHistoricalMonths(
+  page: Page,
+  months: number,
+  debugLog: string[],
+): Promise<BankMovement[]> {
   debugLog.push(`  Fetching up to ${months} historical month(s)...`);
 
   // Navigate to Cartola histórica via the Productos menu
@@ -261,12 +334,20 @@ async function fetchHistoricalMonths(page: Page, months: number, debugLog: strin
 
   // Find the frame containing select#fecha (content may be in an iframe)
   type FrameCtx = { evaluate: Page["evaluate"] };
-  const allFrames: FrameCtx[] = [page, ...page.frames().filter(f => f !== page.mainFrame()) as unknown as FrameCtx[]];
+  const allFrames: FrameCtx[] = [
+    page,
+    ...(page.frames().filter((f) => f !== page.mainFrame()) as unknown as FrameCtx[]),
+  ];
 
   let cartolaFrame: FrameCtx | null = null;
   for (const ctx of allFrames) {
-    const found: boolean = await ctx.evaluate(() => !!document.querySelector("#fecha")).catch(() => false);
-    if (found) { cartolaFrame = ctx; break; }
+    const found: boolean = await ctx
+      .evaluate(() => !!document.querySelector("#fecha"))
+      .catch(() => false);
+    if (found) {
+      cartolaFrame = ctx;
+      break;
+    }
   }
 
   if (!cartolaFrame) {
@@ -281,8 +362,8 @@ async function fetchHistoricalMonths(page: Page, months: number, debugLog: strin
     return Array.from(sel.options).map((o) => ({ value: o.value, text: o.text.trim() }));
   });
   // Skip placeholder "Seleccionar" and any option with no meaningful value
-  const realOptions = options.filter(o => o.value && o.text.toLowerCase() !== "seleccionar");
-  debugLog.push(`  Available months: ${realOptions.map(o => o.text).join(", ")}`);
+  const realOptions = options.filter((o) => o.value && o.text.toLowerCase() !== "seleccionar");
+  debugLog.push(`  Available months: ${realOptions.map((o) => o.text).join(", ")}`);
 
   const all: BankMovement[] = [];
   const take = Math.min(months, realOptions.length);
@@ -300,29 +381,47 @@ async function fetchHistoricalMonths(page: Page, months: number, debugLog: strin
 
     const submitted: boolean = await cartolaFrame.evaluate(() => {
       const btn = document.querySelector("#buscar") as HTMLElement | null;
-      if (btn) { btn.click(); return true; }
+      if (btn) {
+        btn.click();
+        return true;
+      }
       return false;
     });
-    if (!submitted) { debugLog.push(`  Could not click Consultar for ${opt.text}`); continue; }
+    if (!submitted) {
+      debugLog.push(`  Could not click Consultar for ${opt.text}`);
+      continue;
+    }
 
     // Poll for TXT link up to 8s instead of a fixed delay
     let txtHref: string | null = null;
     const deadline = Date.now() + 8000;
     while (!txtHref && Date.now() < deadline) {
-      const searchContexts: FrameCtx[] = [cartolaFrame, ...page.frames().filter(f => f !== page.mainFrame()) as unknown as FrameCtx[]];
+      const searchContexts: FrameCtx[] = [
+        cartolaFrame,
+        ...(page.frames().filter((f) => f !== page.mainFrame()) as unknown as FrameCtx[]),
+      ];
       for (const ctx of searchContexts) {
-        txtHref = await ctx.evaluate(() => {
-          for (const a of Array.from(document.querySelectorAll("a")) as HTMLAnchorElement[]) {
-            if (a.innerText?.trim().toUpperCase() === "TXT" && (a as HTMLElement).offsetParent !== null) return a.href;
-          }
-          return null;
-        }).catch(() => null);
+        txtHref = await ctx
+          .evaluate(() => {
+            for (const a of Array.from(document.querySelectorAll("a")) as HTMLAnchorElement[]) {
+              if (
+                a.innerText?.trim().toUpperCase() === "TXT" &&
+                (a as HTMLElement).offsetParent !== null
+              )
+                return a.href;
+            }
+            return null;
+          })
+          .catch(() => null);
         if (txtHref) break;
       }
       if (!txtHref) await delay(500);
     }
 
-    if (!txtHref) { debugLog.push(`  No TXT link found for ${opt.text}`); continue; }
+    if (!txtHref) {
+      debugLog.push(`  No TXT link found for ${opt.text}`);
+      continue;
+    }
 
     const content: string = await cartolaFrame.evaluate(async (url: string) => {
       const r = await fetch(url, { credentials: "include" });
@@ -339,7 +438,10 @@ async function fetchHistoricalMonths(page: Page, months: number, debugLog: strin
 
 // ─── Main scrape function ─────────────────────────────────────────
 
-async function scrapeBancoSecurity(session: BrowserSession, options: ScraperOptions): Promise<ScrapeResult> {
+async function scrapeBancoSecurity(
+  session: BrowserSession,
+  options: ScraperOptions,
+): Promise<ScrapeResult> {
   const { rut, password, onProgress } = options;
   const { page, debugLog, screenshot: doSave } = session;
   const progress = onProgress || (() => {});
@@ -358,7 +460,10 @@ async function scrapeBancoSecurity(session: BrowserSession, options: ScraperOpti
   await page.evaluate(() => {
     for (const el of Array.from(document.querySelectorAll("a, button"))) {
       const text = (el as HTMLElement).innerText?.trim().toLowerCase() || "";
-      if (text === "ingresar") { (el as HTMLElement).click(); return; }
+      if (text === "ingresar") {
+        (el as HTMLElement).click();
+        return;
+      }
     }
   });
   await delay(4000);
@@ -376,7 +481,14 @@ async function scrapeBancoSecurity(session: BrowserSession, options: ScraperOpti
   progress("Ingresando RUT...");
   if (!(await fillRut(page, rut, LOGIN_SELECTORS))) {
     const ss = await page.screenshot({ encoding: "base64" });
-    return { success: false, bank, movements: [], error: "No se encontró campo de RUT", screenshot: ss as string, debug: debugLog.join("\n") };
+    return {
+      success: false,
+      bank,
+      movements: [],
+      error: "No se encontró campo de RUT",
+      screenshot: ss as string,
+      debug: debugLog.join("\n"),
+    };
   }
   await delay(800);
 
@@ -384,7 +496,14 @@ async function scrapeBancoSecurity(session: BrowserSession, options: ScraperOpti
   debugLog.push("4. Filling password...");
   if (!(await fillPassword(page, password, LOGIN_SELECTORS))) {
     const ss = await page.screenshot({ encoding: "base64" });
-    return { success: false, bank, movements: [], error: "No se encontró campo de clave", screenshot: ss as string, debug: debugLog.join("\n") };
+    return {
+      success: false,
+      bank,
+      movements: [],
+      error: "No se encontró campo de clave",
+      screenshot: ss as string,
+      debug: debugLog.join("\n"),
+    };
   }
   await delay(800);
 
@@ -392,8 +511,13 @@ async function scrapeBancoSecurity(session: BrowserSession, options: ScraperOpti
   debugLog.push("5. Submitting login...");
   progress("Iniciando sesión...");
   const submitted = await page.evaluate(() => {
-    const btn = document.querySelector('input[type="submit"], button[type="submit"]') as HTMLElement | null;
-    if (btn) { btn.click(); return true; }
+    const btn = document.querySelector(
+      'input[type="submit"], button[type="submit"]',
+    ) as HTMLElement | null;
+    if (btn) {
+      btn.click();
+      return true;
+    }
     return false;
   });
   if (!submitted) await page.keyboard.press("Enter");
@@ -404,7 +528,14 @@ async function scrapeBancoSecurity(session: BrowserSession, options: ScraperOpti
   const loginError = await detectLoginError(page);
   if (loginError) {
     const ss = await page.screenshot({ encoding: "base64" });
-    return { success: false, bank, movements: [], error: `Error del banco: ${loginError}`, screenshot: ss as string, debug: debugLog.join("\n") };
+    return {
+      success: false,
+      bank,
+      movements: [],
+      error: `Error del banco: ${loginError}`,
+      screenshot: ss as string,
+      debug: debugLog.join("\n"),
+    };
   }
 
   // Check if we're still on the login page (login failed) vs on the dashboard (login OK)
@@ -420,7 +551,14 @@ async function scrapeBancoSecurity(session: BrowserSession, options: ScraperOpti
       visibleText.includes("clave dinámica");
     if (is2FA) {
       const ss = await page.screenshot({ encoding: "base64" });
-      return { success: false, bank, movements: [], error: "El banco pide 2FA. No automatizable.", screenshot: ss as string, debug: debugLog.join("\n") };
+      return {
+        success: false,
+        bank,
+        movements: [],
+        error: "El banco pide 2FA. No automatizable.",
+        screenshot: ss as string,
+        debug: debugLog.join("\n"),
+      };
     }
   }
 
@@ -441,7 +579,10 @@ async function scrapeBancoSecurity(session: BrowserSession, options: ScraperOpti
   debugLog.push(`9. Extracted ${currentMovements.length} current-period movements`);
 
   // Historical months via Cartola histórica (TXT format)
-  const historicalMonths = Math.min(Math.max(parseInt(process.env.BANCOSECURITY_MONTHS ?? "0", 10) || 0, 0), 24);
+  const historicalMonths = Math.min(
+    Math.max(parseInt(process.env.BANCOSECURITY_MONTHS ?? "0", 10) || 0, 0),
+    24,
+  );
   let allMovements = currentMovements;
   if (historicalMonths > 0) {
     progress(`Obteniendo ${historicalMonths} mes(es) histórico(s)...`);

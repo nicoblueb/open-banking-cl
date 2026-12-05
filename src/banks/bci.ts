@@ -1,12 +1,26 @@
-import type { Page, Frame } from "puppeteer-core";
-import type { AccountBalance, BankMovement, BankScraper, CreditCardBalance, ScrapeResult, ScraperOptions } from "../types.js";
-import { MOVEMENT_SOURCE, type MovementSource } from "../types.js";
-import { closePopups, delay, formatRut, parseChileanAmount, normalizeDate, deduplicateMovements } from "../utils.js";
-import { runScraper } from "../infrastructure/scraper-runner.js";
-import type { BrowserSession } from "../infrastructure/browser.js";
-import { detect2FA, waitFor2FA } from "../actions/two-factor.js";
+import type { Frame, Page } from "puppeteer-core";
 import { detectLoginError } from "../actions/login.js";
+import { detect2FA, waitFor2FA } from "../actions/two-factor.js";
+import type { BrowserSession } from "../infrastructure/browser.js";
+import { runScraper } from "../infrastructure/scraper-runner.js";
 import { createInterceptor } from "../intercept.js";
+import type {
+  AccountBalance,
+  BankMovement,
+  BankScraper,
+  CreditCardBalance,
+  ScrapeResult,
+  ScraperOptions,
+} from "../types.js";
+import { MOVEMENT_SOURCE, type MovementSource } from "../types.js";
+import {
+  closePopups,
+  deduplicateMovements,
+  delay,
+  formatRut,
+  normalizeDate,
+  parseChileanAmount,
+} from "../utils.js";
 
 // ─── BCI-specific constants ──────────────────────────────────────
 
@@ -55,15 +69,29 @@ const IFRAME_PATTERNS = {
 } as const;
 
 const TWO_FACTOR_CONFIG = {
-  keywords: ["bci pass", "segundo factor", "aprobación en tu app", "autorizar en tu app", "confirmar en tu app"],
+  keywords: [
+    "bci pass",
+    "segundo factor",
+    "aprobación en tu app",
+    "autorizar en tu app",
+    "confirmar en tu app",
+  ],
   timeoutEnvVar: "BCI_2FA_TIMEOUT_SEC",
 };
 
 const TC_COMBINATIONS = [
   { tab: "Nacional $", billingType: "No facturados", source: MOVEMENT_SOURCE.credit_card_unbilled },
   { tab: "Nacional $", billingType: "Facturados", source: MOVEMENT_SOURCE.credit_card_billed },
-  { tab: "Internacional USD", billingType: "No facturados", source: MOVEMENT_SOURCE.credit_card_unbilled },
-  { tab: "Internacional USD", billingType: "Facturados", source: MOVEMENT_SOURCE.credit_card_billed },
+  {
+    tab: "Internacional USD",
+    billingType: "No facturados",
+    source: MOVEMENT_SOURCE.credit_card_unbilled,
+  },
+  {
+    tab: "Internacional USD",
+    billingType: "Facturados",
+    source: MOVEMENT_SOURCE.credit_card_billed,
+  },
 ];
 
 const NEXT_PAGE_TEXTS = ["navigate_next", "siguiente"];
@@ -74,12 +102,19 @@ const ACCOUNT_SELECT = "bci-wk-select#cuenta select, select";
 async function clickByTitle(page: Page, title: string): Promise<boolean> {
   return page.evaluate((t: string) => {
     const link = document.querySelector(`a[title="${t}"]`) as HTMLElement | null;
-    if (link) { link.click(); return true; }
+    if (link) {
+      link.click();
+      return true;
+    }
     return false;
   }, title);
 }
 
-async function waitForFrame(page: Page, urlPattern: string, timeoutMs = 10000): Promise<Frame | null> {
+async function waitForFrame(
+  page: Page,
+  urlPattern: string,
+  timeoutMs = 10000,
+): Promise<Frame | null> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     const frame = page.frames().find((f) => f.url().includes(urlPattern));
@@ -90,7 +125,10 @@ async function waitForFrame(page: Page, urlPattern: string, timeoutMs = 10000): 
 }
 
 async function bciLogin(
-  page: Page, rut: string, password: string, debugLog: string[],
+  page: Page,
+  rut: string,
+  password: string,
+  debugLog: string[],
   doSave: (page: Page, name: string) => Promise<void>,
 ): Promise<{ success: boolean; error?: string; screenshot?: string }> {
   debugLog.push("1. Navigating to BCI login...");
@@ -102,19 +140,24 @@ async function bciLogin(
   const cleanRut = rut.replace(/[.\-\s]/g, "");
   const rutBody = cleanRut.slice(0, -1);
   const rutDv = cleanRut.slice(-1);
-  const filled = await page.evaluate((formatted: string, body: string, dv: string) => {
-    const rutAux = document.getElementById("rut_aux") as HTMLInputElement | null;
-    const rutHidden = document.getElementById("rut") as HTMLInputElement | null;
-    const digHidden = document.getElementById("dig") as HTMLInputElement | null;
-    if (!rutAux) return false;
-    rutAux.value = formatted;
-    rutAux.dispatchEvent(new Event("input", { bubbles: true }));
-    rutAux.dispatchEvent(new Event("change", { bubbles: true }));
-    rutAux.dispatchEvent(new Event("blur", { bubbles: true }));
-    if (rutHidden) rutHidden.value = body;
-    if (digHidden) digHidden.value = dv;
-    return true;
-  }, formatRut(rut), rutBody, rutDv);
+  const filled = await page.evaluate(
+    (formatted: string, body: string, dv: string) => {
+      const rutAux = document.getElementById("rut_aux") as HTMLInputElement | null;
+      const rutHidden = document.getElementById("rut") as HTMLInputElement | null;
+      const digHidden = document.getElementById("dig") as HTMLInputElement | null;
+      if (!rutAux) return false;
+      rutAux.value = formatted;
+      rutAux.dispatchEvent(new Event("input", { bubbles: true }));
+      rutAux.dispatchEvent(new Event("change", { bubbles: true }));
+      rutAux.dispatchEvent(new Event("blur", { bubbles: true }));
+      if (rutHidden) rutHidden.value = body;
+      if (digHidden) digHidden.value = dv;
+      return true;
+    },
+    formatRut(rut),
+    rutBody,
+    rutDv,
+  );
   if (!filled) {
     const ss = await page.screenshot({ encoding: "base64" });
     return { success: false, error: "Campo de RUT no encontrado.", screenshot: ss as string };
@@ -143,7 +186,11 @@ async function bciLogin(
     if (form) form.submit();
     else if (btn) btn.click();
   });
-  try { await page.waitForNavigation({ waitUntil: "networkidle2", timeout: 30000 }); } catch { /* SPA */ }
+  try {
+    await page.waitForNavigation({ waitUntil: "networkidle2", timeout: 30000 });
+  } catch {
+    /* SPA */
+  }
   await delay(3000);
   await doSave(page, "03-post-login");
 
@@ -166,17 +213,27 @@ async function bciLogin(
 
   if (page.url().includes("banco-en-linea/personas")) {
     const ss = await page.screenshot({ encoding: "base64" });
-    return { success: false, error: "Login no navegó fuera de la página.", screenshot: ss as string };
+    return {
+      success: false,
+      error: "Login no navegó fuera de la página.",
+      screenshot: ss as string,
+    };
   }
 
   debugLog.push("4. Login OK!");
   return { success: true };
 }
 
-async function extractMovementsFromFrame(frame: Frame, debugLog: string[]): Promise<BankMovement[]> {
+async function extractMovementsFromFrame(
+  frame: Frame,
+  debugLog: string[],
+): Promise<BankMovement[]> {
   await frame.evaluate(() => {
     for (const opt of document.querySelectorAll("a, button, span, option")) {
-      if ((opt as HTMLElement).innerText?.trim() === "50") { (opt as HTMLElement).click(); return; }
+      if ((opt as HTMLElement).innerText?.trim() === "50") {
+        (opt as HTMLElement).click();
+        return;
+      }
     }
   });
   await delay(3000);
@@ -184,13 +241,19 @@ async function extractMovementsFromFrame(frame: Frame, debugLog: string[]): Prom
   const all: BankMovement[] = [];
   for (let pageIndex = 0; pageIndex < 25; pageIndex++) {
     const raw = await frame.evaluate(() => {
-      const results: Array<{ date: string; description: string; cargo: string; abono: string }> = [];
+      const results: Array<{ date: string; description: string; cargo: string; abono: string }> =
+        [];
       for (const row of Array.from(document.querySelectorAll("table tbody tr"))) {
         const cells = Array.from(row.querySelectorAll("td"));
         if (cells.length < 4) continue;
         const date = cells[0].textContent?.trim() || "";
         if (!/^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(date)) continue;
-        results.push({ date, description: cells[1].textContent?.trim() || "", cargo: cells[2].textContent?.trim() || "", abono: cells[3].textContent?.trim() || "" });
+        results.push({
+          date,
+          description: cells[1].textContent?.trim() || "",
+          cargo: cells[2].textContent?.trim() || "",
+          abono: cells[3].textContent?.trim() || "",
+        });
       }
       return results;
     });
@@ -199,21 +262,31 @@ async function extractMovementsFromFrame(frame: Frame, debugLog: string[]): Prom
       const abonoAmount = r.abono ? parseChileanAmount(r.abono) : 0;
       const amount = cargoAmount > 0 ? -cargoAmount : abonoAmount;
       if (amount === 0) continue;
-      all.push({ date: normalizeDate(r.date), description: r.description, amount, balance: 0, source: MOVEMENT_SOURCE.account });
+      all.push({
+        date: normalizeDate(r.date),
+        description: r.description,
+        amount,
+        balance: 0,
+        source: MOVEMENT_SOURCE.account,
+      });
     }
     debugLog.push(`  Page ${pageIndex + 1}: ${raw.length} raw movements`);
 
-    const hasNext = await frame.evaluate((nextTexts: string[]) => {
-      for (const btn of document.querySelectorAll("button, a")) {
-        const text = (btn as HTMLElement).innerText?.trim().toLowerCase() || "";
-        if (nextTexts.some((t) => text === t || text.includes(t))) {
-          if ((btn as HTMLButtonElement).disabled || btn.getAttribute("aria-disabled") === "true") return false;
-          (btn as HTMLElement).click();
-          return true;
+    const hasNext = await frame.evaluate(
+      (nextTexts: string[]) => {
+        for (const btn of document.querySelectorAll("button, a")) {
+          const text = (btn as HTMLElement).innerText?.trim().toLowerCase() || "";
+          if (nextTexts.some((t) => text === t || text.includes(t))) {
+            if ((btn as HTMLButtonElement).disabled || btn.getAttribute("aria-disabled") === "true")
+              return false;
+            (btn as HTMLElement).click();
+            return true;
+          }
         }
-      }
-      return false;
-    }, [...NEXT_PAGE_TEXTS]);
+        return false;
+      },
+      [...NEXT_PAGE_TEXTS],
+    );
     if (!hasNext) break;
     await delay(3000);
   }
@@ -228,13 +301,17 @@ async function extractTCMovements(
   source: MovementSource,
   debugLog: string[],
 ): Promise<BankMovement[]> {
-
   // ── FASE 1: Seleccionar pestaña (Nacional $ / Internacional USD) ────────────
   await frame.evaluate((tabName: string) => {
-    for (const el of document.querySelectorAll(".listTab span, .bci-wk-tab span, .listTab a span")) {
+    for (const el of document.querySelectorAll(
+      ".listTab span, .bci-wk-tab span, .listTab a span",
+    )) {
       if ((el as HTMLElement).textContent?.trim() === tabName) {
         const anchor = el.closest("a") as HTMLElement | null;
-        if (anchor) { anchor.click(); return; }
+        if (anchor) {
+          anchor.click();
+          return;
+        }
       }
     }
   }, tab);
@@ -265,7 +342,6 @@ async function extractTCMovements(
   const allMovements: BankMovement[] = [];
 
   for (let pageIndex = 0; pageIndex < 50; pageIndex++) {
-
     // Estructura real de la tabla (5 columnas):
     //   td[0]  fecha
     //   td[1]  descripción + opcional .cont-circle
@@ -281,7 +357,9 @@ async function extractTCMovements(
         pendingConfirmation: boolean;
       }> = [];
 
-      const rows = document.querySelectorAll("table.custom-table tbody tr, .wrapper-table table tbody tr");
+      const rows = document.querySelectorAll(
+        "table.custom-table tbody tr, .wrapper-table table tbody tr",
+      );
 
       for (const row of rows) {
         const cells = row.querySelectorAll("td");
@@ -369,10 +447,12 @@ async function waitForTableChange(
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     const currentSignature = await frame.evaluate(() => {
-      const rows = document.querySelectorAll("table.custom-table tbody tr, .wrapper-table table tbody tr");
+      const rows = document.querySelectorAll(
+        "table.custom-table tbody tr, .wrapper-table table tbody tr",
+      );
       if (rows.length === 0) return "";
       const first = rows[0].querySelectorAll("td");
-      const last  = rows[rows.length - 1].querySelectorAll("td");
+      const last = rows[rows.length - 1].querySelectorAll("td");
       return (
         (first[0]?.textContent?.trim() ?? "") +
         (first[3]?.querySelector("p")?.textContent?.trim() ?? "") +
@@ -404,7 +484,14 @@ async function scrapeBci(session: BrowserSession, options: ScraperOptions): Prom
   progress("Abriendo sitio del banco...");
   const loginResult = await bciLogin(page, rut, password, debugLog, doSave);
   if (!loginResult.success) {
-    return { success: false, bank, accounts: [], error: loginResult.error, screenshot: loginResult.screenshot, debug: debugLog.join("\n") };
+    return {
+      success: false,
+      bank,
+      accounts: [],
+      error: loginResult.error,
+      screenshot: loginResult.screenshot,
+      debug: debugLog.join("\n"),
+    };
   }
 
   progress("Sesión iniciada correctamente");
@@ -446,18 +533,25 @@ async function scrapeBci(session: BrowserSession, options: ScraperOptions): Prom
         const accounts = await movFrame.evaluate((sel: string) => {
           const select = document.querySelector(sel) as HTMLSelectElement | null;
           if (!select) return [];
-          return Array.from(select.options).map((o) => ({ value: o.value, label: o.textContent?.trim() || "" }));
+          return Array.from(select.options).map((o) => ({
+            value: o.value,
+            label: o.textContent?.trim() || "",
+          }));
         }, ACCOUNT_SELECT);
         debugLog.push(`  Found ${accounts.length} account(s)`);
 
         for (let i = 0; i < accounts.length; i++) {
           if (i > 0) {
-            await movFrame.evaluate((value: string, sel: string) => {
-              const select = document.querySelector(sel) as HTMLSelectElement | null;
-              if (!select) return;
-              select.value = value;
-              select.dispatchEvent(new Event("change", { bubbles: true }));
-            }, accounts[i].value, ACCOUNT_SELECT);
+            await movFrame.evaluate(
+              (value: string, sel: string) => {
+                const select = document.querySelector(sel) as HTMLSelectElement | null;
+                if (!select) return;
+                select.value = value;
+                select.dispatchEvent(new Event("change", { bubbles: true }));
+              },
+              accounts[i].value,
+              ACCOUNT_SELECT,
+            );
             await delay(3000);
           }
           if (balance === undefined) {
@@ -470,7 +564,13 @@ async function scrapeBci(session: BrowserSession, options: ScraperOptions): Prom
             });
           }
           const movements = await extractMovementsFromFrame(movFrame, debugLog);
-          const prefixed = accounts.length > 1 ? movements.map(m => ({ ...m, description: `[${accounts[i].label}] ${m.description}`.trim() })) : movements;
+          const prefixed =
+            accounts.length > 1
+              ? movements.map((m) => ({
+                  ...m,
+                  description: `[${accounts[i].label}] ${m.description}`.trim(),
+                }))
+              : movements;
           allMovements.push(...prefixed);
         }
       }
@@ -486,10 +586,12 @@ async function scrapeBci(session: BrowserSession, options: ScraperOptions): Prom
     const cardLabels = await page.evaluate(() => {
       const selects = document.querySelectorAll("select.tdc");
       if (selects.length === 0) return [];
-      return Array.from((selects[0] as HTMLSelectElement).options).map((o) => o.textContent?.trim() || "");
+      return Array.from((selects[0] as HTMLSelectElement).options).map(
+        (o) => o.textContent?.trim() || "",
+      );
     });
 
-    if (cardLabels.length > 0 && await clickByTitle(page, "Mis movimientos")) {
+    if (cardLabels.length > 0 && (await clickByTitle(page, "Mis movimientos"))) {
       const tcFrame = await waitForFrame(page, IFRAME_PATTERNS.tcMovements, 15000);
       if (tcFrame) {
         await delay(3000);
@@ -509,14 +611,39 @@ async function scrapeBci(session: BrowserSession, options: ScraperOptions): Prom
             const natUsed = bodyText.match(/utilizado\s*(?:nacional)?\s*\$?\s*([\d.]+)/i);
             const natAvail = bodyText.match(/disponible\s*(?:nacional)?\s*\$?\s*([\d.]+)/i);
             const natTotal = bodyText.match(/total\s*(?:nacional)?\s*\$?\s*([\d.]+)/i);
-            const intUsed = bodyText.match(/utilizado\s*(?:internacional)?\s*USD?\s*\$?\s*([\d.,]+)/i);
-            const intAvail = bodyText.match(/disponible\s*(?:internacional)?\s*USD?\s*\$?\s*([\d.,]+)/i);
+            const intUsed = bodyText.match(
+              /utilizado\s*(?:internacional)?\s*USD?\s*\$?\s*([\d.,]+)/i,
+            );
+            const intAvail = bodyText.match(
+              /disponible\s*(?:internacional)?\s*USD?\s*\$?\s*([\d.,]+)/i,
+            );
             const intTotal = bodyText.match(/total\s*(?:internacional)?\s*USD?\s*\$?\s*([\d.,]+)/i);
-            return { nationalUsed: natUsed ? parseAmt(natUsed[1]) : 0, nationalAvailable: natAvail ? parseAmt(natAvail[1]) : 0, nationalTotal: natTotal ? parseAmt(natTotal[1]) : 0, internationalUsed: intUsed ? parseAmt(intUsed[1]) : 0, internationalAvailable: intAvail ? parseAmt(intAvail[1]) : 0, internationalTotal: intTotal ? parseAmt(intTotal[1]) : 0 };
+            return {
+              nationalUsed: natUsed ? parseAmt(natUsed[1]) : 0,
+              nationalAvailable: natAvail ? parseAmt(natAvail[1]) : 0,
+              nationalTotal: natTotal ? parseAmt(natTotal[1]) : 0,
+              internationalUsed: intUsed ? parseAmt(intUsed[1]) : 0,
+              internationalAvailable: intAvail ? parseAmt(intAvail[1]) : 0,
+              internationalTotal: intTotal ? parseAmt(intTotal[1]) : 0,
+            };
           });
           for (const label of cardLabels) {
-            const card: CreditCardBalance = { label, national: { used: cupoData.nationalUsed, available: cupoData.nationalAvailable, total: cupoData.nationalTotal }, movements: [] };
-            if (cupoData.internationalTotal > 0) card.international = { used: cupoData.internationalUsed, available: cupoData.internationalAvailable, total: cupoData.internationalTotal, currency: "USD" };
+            const card: CreditCardBalance = {
+              label,
+              national: {
+                used: cupoData.nationalUsed,
+                available: cupoData.nationalAvailable,
+                total: cupoData.nationalTotal,
+              },
+              movements: [],
+            };
+            if (cupoData.internationalTotal > 0)
+              card.international = {
+                used: cupoData.internationalUsed,
+                available: cupoData.internationalAvailable,
+                total: cupoData.internationalTotal,
+                currency: "USD",
+              };
             creditCards.push(card);
           }
         }
@@ -528,10 +655,19 @@ async function scrapeBci(session: BrowserSession, options: ScraperOptions): Prom
   debugLog.push(`  Total: ${deduplicated.length} unique movements`);
   progress(`Listo — ${deduplicated.length} movimientos totales`);
   await doSave(page, "06-final");
-  const ss = doScreenshots ? (await page.screenshot({ encoding: "base64" })) as string : undefined;
+  const ss = doScreenshots
+    ? ((await page.screenshot({ encoding: "base64" })) as string)
+    : undefined;
 
   const accounts: AccountBalance[] = [{ balance, movements: deduplicated }];
-  return { success: true, bank, accounts, creditCards: creditCards.length > 0 ? creditCards : undefined, screenshot: ss, debug: debugLog.join("\n") };
+  return {
+    success: true,
+    bank,
+    accounts,
+    creditCards: creditCards.length > 0 ? creditCards : undefined,
+    screenshot: ss,
+    debug: debugLog.join("\n"),
+  };
 }
 
 // ─── Export ──────────────────────────────────────────────────────

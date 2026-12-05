@@ -1,6 +1,6 @@
-import { describe, it, expect, vi } from "vitest";
-import { createInterceptor } from "./intercept.js";
 import type { Page } from "puppeteer-core";
+import { describe, expect, it, vi } from "vitest";
+import { createInterceptor } from "./intercept.js";
 
 /**
  * Creates a minimal Page mock that captures the function registered via
@@ -41,7 +41,9 @@ describe("createInterceptor", () => {
 
   it("getAll returns captured data after a simulated browser capture", async () => {
     const { page, simulateCapture } = mockPage();
-    const interceptor = await createInterceptor(page, [{ id: "acct", urlPrefix: "https://bank.cl/api" }]);
+    const interceptor = await createInterceptor(page, [
+      { id: "acct", urlPrefix: "https://bank.cl/api" },
+    ]);
 
     const payload = { movements: [{ amount: "1000", date: "2026-01-01" }] };
     simulateCapture("acct", payload);
@@ -83,7 +85,9 @@ describe("createInterceptor", () => {
 
   it("waitFor resolves when data arrives before the timeout", async () => {
     const { page, simulateCapture } = mockPage();
-    const interceptor = await createInterceptor(page, [{ id: "delayed", urlPrefix: "https://x.cl" }]);
+    const interceptor = await createInterceptor(page, [
+      { id: "delayed", urlPrefix: "https://x.cl" },
+    ]);
 
     // Simulate capture arriving after a short delay
     setTimeout(() => simulateCapture("delayed", { value: 42 }), 50);

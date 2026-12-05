@@ -1,7 +1,7 @@
-import { describe, it, expect, vi } from "vitest";
-import { DebugLog, deduplicateMovements } from "./utils.js";
-import { MOVEMENT_SOURCE } from "./types.js";
+import { describe, expect, it, vi } from "vitest";
 import type { BankMovement } from "./types.js";
+import { MOVEMENT_SOURCE } from "./types.js";
+import { DebugLog, deduplicateMovements } from "./utils.js";
 
 // ─── DebugLog ────────────────────────────────────────────────────
 
