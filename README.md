@@ -1,8 +1,8 @@
 # open-banking-cl
 
-Scrapers open source para bancos chilenos. Obtén tus movimientos bancarios, saldos y tarjetas de crédito como JSON limpio, 100% local.
+Scrapers open source para bancos chilenos en TypeScript (basado en [kaihv/open-banking-chile](https://github.com/kaihv/open-banking-chile)). Obtén tus movimientos bancarios, saldos y tarjetas de crédito como JSON limpio, 100% local.
 
-> **Origen y atribución:** Este proyecto es mantenido independientemente a partir de [kaihv/open-banking-chile](https://github.com/kaihv/open-banking-chile) (licencia MIT, creado por Kai Horwitz y contribuidores).
+> **Origen y atribución:** Este proyecto está basado en [kaihv/open-banking-chile](https://github.com/kaihv/open-banking-chile) (licencia MIT, creado por Kai Horwitz y contribuidores) y se mantiene de forma independiente.
 >
 > **Disclaimer:** Este proyecto no está afiliado con ningún banco. Úsalo bajo tu propia responsabilidad y solo con tus propias credenciales.
 
@@ -11,44 +11,6 @@ Scrapers open source para bancos chilenos. Obtén tus movimientos bancarios, sal
 - [Guía para agregar o mantener un banco](docs/adding-a-bank.md)
 - [Testing y fixtures anonimizados](docs/testing.md)
 - [Guía para agentes de IA y guardrails](AGENTS.md)
-
-## Migración v2 → v3
-
-**v3.0.0 introduce un cambio breaking en `ScrapeResult`:**
-
-Los movimientos ya no están en un array plano `result.movements` — ahora viven dentro de cada cuenta/tarjeta:
-
-| Antes (v2)               | Ahora (v3)                                  |
-| ------------------------ | ------------------------------------------- |
-| `result.movements`       | `result.accounts[i].movements`              |
-| `result.balance`         | `result.accounts[i].balance`                |
-| _(no existía)_           | `result.creditCards[i].movements`           |
-
-```ts
-// v2 (ya no válido)
-console.log(result.balance);
-for (const m of result.movements) { ... }
-
-// v3
-const cuenta = result.accounts?.[0];
-console.log(cuenta?.balance);
-for (const m of cuenta?.movements ?? []) { ... }
-
-// Movimientos de una tarjeta específica
-for (const card of result.creditCards ?? []) {
-  console.log(card.label, card.movements?.length);
-}
-```
-
-Los campos `movements` y `balance` en `ScrapeResult` se mantienen como `@deprecated` para compatibilidad temporal.
-
-## Migración v1 → v2
-
-**v2.0.0 introduce un cambio breaking en la interfaz `BankMovement`:**
-
-El campo `source` ahora es **obligatorio** e indica el origen del movimiento. Si construyes objetos `BankMovement` manualmente, agrega `source: "account"`. Si solo consumes resultados del scraper, no hay cambios necesarios.
-
-También en esta versión: utilidades compartidas (`parseChileanAmount`, `normalizeDate`, `deduplicateMovements`, etc.) disponibles como exports desde `open-banking-chile/utils`.
 
 ## Bancos soportados
 
@@ -84,11 +46,11 @@ brew install --cask google-chrome
 
 ```bash
 # Desde GitHub
-npm install github:kaihv/open-banking-chile
+npm install github:nicoblueb/open-banking-cl
 
 # O clonar el repo
-git clone https://github.com/kaihv/open-banking-chile.git
-cd open-banking-chile
+git clone https://github.com/nicoblueb/open-banking-cl.git
+cd open-banking-cl
 npm install
 npm run build
 ```
@@ -141,22 +103,22 @@ Ejecuta la librería con el comando `npx`, `dotenv` incluirá automáticamente l
 ```bash
 
 # Consultar banco
-npx open-banking-chile --bank falabella --pretty
-npx open-banking-chile --bank santander --pretty
-npx open-banking-chile --bank bchile --pretty
-npx open-banking-chile --bank edwards --pretty
-npx open-banking-chile --bank itau --pretty
-npx open-banking-chile --bank bestado --pretty
-npx open-banking-chile --bank cencosud --pretty
+npx open-banking-cl --bank falabella --pretty
+npx open-banking-cl --bank santander --pretty
+npx open-banking-cl --bank bchile --pretty
+npx open-banking-cl --bank edwards --pretty
+npx open-banking-cl --bank itau --pretty
+npx open-banking-cl --bank bestado --pretty
+npx open-banking-cl --bank cencosud --pretty
 
 # Solo movimientos
-npx open-banking-chile --bank falabella --movements | jq .
+npx open-banking-cl --bank falabella --movements | jq .
 
 # Listar bancos disponibles
-npx open-banking-chile --list
+npx open-banking-cl --list
 
 # Con screenshots para debugging
-npx open-banking-chile --bank falabella --screenshots --pretty
+npx open-banking-cl --bank falabella --screenshots --pretty
 ```
 
 **Opciones CLI:**
@@ -174,7 +136,7 @@ npx open-banking-chile --bank falabella --screenshots --pretty
 ### Como librería
 
 ```typescript
-import { banks, getBank } from "open-banking-chile";
+import { banks, getBank } from "open-banking-cl";
 
 // Opción 1: por ID
 const falabella = getBank("falabella");
@@ -184,7 +146,7 @@ const result = await falabella!.scrape({
 });
 
 // Opción 2: import directo
-import { falabella } from "open-banking-chile";
+import { falabella } from "open-banking-cl";
 const result = await falabella.scrape({
   rut: "12345678-9",
   password: "mi_clave",

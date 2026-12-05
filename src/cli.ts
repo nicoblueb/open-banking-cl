@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-import { config } from 'dotenv';
-import { banks, listBanks, getBank } from "./index.js";
+import { config } from "dotenv";
+import { banks, getBank, listBanks } from "./index.js";
 import { Spinner } from "./utils.js";
+
 config();
 
 async function main() {
@@ -14,10 +15,10 @@ async function main() {
       .join("\n");
 
     console.log(`
-open-banking-chile — Obtén tus movimientos bancarios como JSON
+open-banking-cl — Obtén tus movimientos bancarios como JSON
 
 Uso:
-  open-banking-chile --bank <banco> [opciones]
+  open-banking-cl --bank <banco> [opciones]
 
 Bancos disponibles:
 ${bankList}
@@ -39,13 +40,13 @@ Variables de entorno:
 
 Ejemplos:
   # Banco Falabella
-  FALABELLA_RUT=12345678-9 FALABELLA_PASS=miclave open-banking-chile --bank falabella --pretty
+  FALABELLA_RUT=12345678-9 FALABELLA_PASS=miclave open-banking-cl --bank falabella --pretty
 
   # Listar bancos disponibles
-  open-banking-chile --list
+  open-banking-cl --list
 
   # Solo movimientos, pipe a jq
-  open-banking-chile --bank falabella --movements | jq '.[].description'
+  open-banking-cl --bank falabella --movements | jq '.[].description'
 `);
     process.exit(0);
   }
@@ -68,8 +69,8 @@ Ejemplos:
     const available = Object.keys(banks).join(", ");
     console.error(
       `Error: Debes especificar un banco con --bank <id>\n` +
-      `Bancos disponibles: ${available}\n` +
-      `Usa --list para más detalles o --help para ayuda.`
+        `Bancos disponibles: ${available}\n` +
+        `Usa --list para más detalles o --help para ayuda.`,
     );
     process.exit(1);
   }
@@ -79,8 +80,8 @@ Ejemplos:
     const available = Object.keys(banks).join(", ");
     console.error(
       `Error: Banco "${bankId}" no encontrado.\n` +
-      `Bancos disponibles: ${available}\n` +
-      `Usa --list para más detalles.`
+        `Bancos disponibles: ${available}\n` +
+        `Usa --list para más detalles.`,
     );
     process.exit(1);
   }
@@ -96,8 +97,8 @@ Ejemplos:
   if (!rut || !password) {
     console.error(
       `Error: Se requieren las variables ${prefix}_RUT y ${prefix}_PASS\n` +
-      `Ejemplo: ${prefix}_RUT=12345678-9 ${prefix}_PASS=miclave open-banking-chile --bank ${bankId}\n` +
-      `O copia .env.example a .env y rellena tus datos.`
+        `Ejemplo: ${prefix}_RUT=12345678-9 ${prefix}_PASS=miclave open-banking-cl --bank ${bankId}\n` +
+        `O copia .env.example a .env y rellena tus datos.`,
     );
     process.exit(1);
   }
@@ -105,7 +106,7 @@ Ejemplos:
   if (flags.has("--screenshots")) {
     console.warn(
       "⚠️  --screenshots guarda imágenes y HTML con datos bancarios en ./screenshots/ y ./debug/\n" +
-      "   No compartas estos archivos ni los subas a git."
+        "   No compartas estos archivos ni los subas a git.",
     );
   }
 
@@ -142,9 +143,12 @@ Ejemplos:
 
   if (isTTY) {
     const accountCount = result.accounts?.reduce((sum, a) => sum + a.movements.length, 0) ?? 0;
-    const cardCount = result.creditCards?.reduce((sum, c) => sum + (c.movements?.length ?? 0), 0) ?? 0;
+    const cardCount =
+      result.creditCards?.reduce((sum, c) => sum + (c.movements?.length ?? 0), 0) ?? 0;
     const count = accountCount + cardCount;
-    spinner.stop(`${bank.name} — ${count} movimiento${count !== 1 ? "s" : ""} obtenido${count !== 1 ? "s" : ""}`);
+    spinner.stop(
+      `${bank.name} — ${count} movimiento${count !== 1 ? "s" : ""} obtenido${count !== 1 ? "s" : ""}`,
+    );
   }
 
   const indent = flags.has("--pretty") ? 2 : undefined;

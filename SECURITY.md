@@ -39,9 +39,8 @@ Este proyecto maneja credenciales bancarias. La seguridad no es negociable.
 
 Si encuentras una vulnerabilidad de seguridad, **no abras un issue público**.
 
-Envía un email a: kai@makana.cl
-
-Responderemos dentro de 48 horas.
+Repórtala de forma privada mediante GitHub Security Advisories:
+https://github.com/nicoblueb/open-banking-cl/security/advisories/new
 
 ## Limitaciones conocidas
 

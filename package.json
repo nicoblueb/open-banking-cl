@@ -1,7 +1,7 @@
 {
   "name": "open-banking-cl",
   "version": "2.0.0",
-  "description": "Scrapers open source para bancos chilenos. Obtén tus movimientos, saldos y tarjetas como JSON.",
+  "description": "Scrapers open source para bancos chilenos (basado en kaihv/open-banking-chile). Obtén tus movimientos, saldos y tarjetas como JSON.",
   "type": "module",
   "main": "dist/index.cjs",
   "module": "dist/index.js",
@@ -17,8 +17,7 @@
     "dist"
   ],
   "bin": {
-    "open-banking-cl": "dist/cli.js",
-    "open-banking-chile": "dist/cli.js"
+    "open-banking-cl": "dist/cli.js"
   },
   "scripts": {
     "build": "tsup",
