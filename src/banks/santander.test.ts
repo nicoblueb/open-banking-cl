@@ -7,6 +7,8 @@ import {
   normalizeSantanderCheckingApiMovements,
   normalizeSantanderUnbilledApiMovements,
   parseSantanderAccountSlideLabel,
+  parseSantanderCreditCardLimits,
+  parseSantanderUsdAmount,
 } from "./santander.js";
 
 // ─── isSaldoInicial ──────────────────────────────────────────────
@@ -516,5 +518,55 @@ describe("buildSantanderAccountBalance", () => {
   it("omits label and balance when neither is available", () => {
     const acct = buildSantanderAccountBalance(undefined, [], undefined);
     expect(acct).toEqual({ movements: [] });
+  });
+});
+
+// ─── Credit card limits helpers ──────────────────────────────────
+
+describe("parseSantanderUsdAmount", () => {
+  it("parses Chilean-formatted USD amounts with decimal comma", () => {
+    expect(parseSantanderUsdAmount("1.250,50")).toBe(1250.5);
+    expect(parseSantanderUsdAmount("USD 3.000,00")).toBe(3000);
+    expect(parseSantanderUsdAmount("0,00")).toBe(0);
+  });
+
+  it("returns 0 for empty or invalid strings", () => {
+    expect(parseSantanderUsdAmount("")).toBe(0);
+    expect(parseSantanderUsdAmount(null)).toBe(0);
+    expect(parseSantanderUsdAmount("N/A")).toBe(0);
+  });
+});
+
+describe("parseSantanderCreditCardLimits", () => {
+  it("parses national (CLP) and international (USD) cupos", () => {
+    const result = parseSantanderCreditCardLimits([
+      {
+        header: "Cupo Nacional",
+        available: "1.500.000",
+        used: "500.000",
+        total: "2.000.000",
+        currency: "CLP",
+      },
+      {
+        header: "Cupo Dólar",
+        available: "1.800,50",
+        used: "199,50",
+        total: "2.000,00",
+        currency: "USD",
+      },
+    ]);
+
+    expect(result).toEqual({
+      national: { available: 1500000, used: 500000, total: 2000000 },
+      international: { available: 1800.5, used: 199.5, total: 2000, currency: "USD" },
+    });
+  });
+
+  it("skips empty sections and returns empty object when nothing matches", () => {
+    expect(
+      parseSantanderCreditCardLimits([
+        { header: "Cupo Nacional", available: null, used: null, total: null, currency: "CLP" },
+      ]),
+    ).toEqual({});
   });
 });
