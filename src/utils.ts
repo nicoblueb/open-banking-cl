@@ -142,10 +142,19 @@ export function parseChileanAmount(text: string): number {
 
 /**
  * Normaliza fechas a formato DD-MM-YYYY.
- * Soporta: dd/mm/yyyy, dd.mm.yyyy, dd-mm-yyyy, dd/mm, "9 mar 2026".
+ * Soporta: yyyy-mm-dd (ISO, con o sin timestamp), dd/mm/yyyy, dd.mm.yyyy, dd-mm-yyyy, dd/mm, "9 mar 2026".
  */
 export function normalizeDate(raw: string): string {
   const value = raw.trim();
+
+  // ISO yyyy-mm-dd o yyyy/mm/dd (con o sin timestamp, ej. "2026-03-19" o "2026-03-19T14:30:00Z")
+  const isoMatch = value.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s].*)?$/);
+  if (isoMatch) {
+    const year = isoMatch[1];
+    const month = isoMatch[2].padStart(2, "0");
+    const day = isoMatch[3].padStart(2, "0");
+    return `${day}-${month}-${year}`;
+  }
 
   // dd/mm/yyyy, dd.mm.yyyy, dd-mm-yyyy (con año 2 o 4 dígitos)
   const fullMatch = value.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$/);
