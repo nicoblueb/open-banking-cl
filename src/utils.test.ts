@@ -1,7 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import type { BankMovement } from "./types.js";
 import { MOVEMENT_SOURCE } from "./types.js";
-import { DebugLog, deduplicateMovements, normalizeDate } from "./utils.js";
+import {
+  DebugLog,
+  deduplicateMovements,
+  normalizeDate,
+  normalizeInstallments,
+  standardizeCreditCardMovement,
+  standardizeScrapeResult,
+} from "./utils.js";
 
 // ─── DebugLog ────────────────────────────────────────────────────
 
@@ -140,5 +147,122 @@ describe("normalizeDate", () => {
 
   it("normalizes Spanish text month dates", () => {
     expect(normalizeDate("9 mar 2026")).toBe("09-03-2026");
+  });
+});
+
+// ─── normalizeInstallments & standardizeScrapeResult ─────────────
+
+describe("normalizeInstallments", () => {
+  it("keeps multi-installment values formatted as NN/NN", () => {
+    expect(normalizeInstallments("2/6")).toBe("02/06");
+    expect(normalizeInstallments("01/12")).toBe("01/12");
+  });
+
+  it("omits single-installment and zero-installment values", () => {
+    expect(normalizeInstallments("01/01")).toBeUndefined();
+    expect(normalizeInstallments("1/1")).toBeUndefined();
+    expect(normalizeInstallments("00/00")).toBeUndefined();
+    expect(normalizeInstallments(undefined)).toBeUndefined();
+  });
+});
+
+describe("standardizeCreditCardMovement", () => {
+  it("strips balance=0, card, 01/01 installments, and redundant totalAmount", () => {
+    const raw: BankMovement = {
+      date: "2026-11-27",
+      description: "PAGO TARJETA",
+      amount: 420000,
+      balance: 0,
+      source: MOVEMENT_SOURCE.credit_card_unbilled,
+      owner: "titular",
+      installments: "01/01",
+      totalAmount: 420000,
+      card: "****1234",
+    };
+
+    expect(standardizeCreditCardMovement(raw)).toEqual({
+      date: "27-11-2026",
+      description: "PAGO TARJETA",
+      amount: 420000,
+      source: MOVEMENT_SOURCE.credit_card_unbilled,
+      owner: "titular",
+    });
+  });
+
+  it("keeps installments and totalAmount for real multi-installment purchases", () => {
+    const raw: BankMovement = {
+      date: "30/10/2026",
+      description: "COMPRA EN CUOTAS",
+      amount: -113331,
+      balance: 0,
+      source: MOVEMENT_SOURCE.credit_card_unbilled,
+      installments: "2/6",
+      totalAmount: 679990,
+      card: "****1234",
+    };
+
+    expect(standardizeCreditCardMovement(raw)).toEqual({
+      date: "30-10-2026",
+      description: "COMPRA EN CUOTAS",
+      amount: -113331,
+      source: MOVEMENT_SOURCE.credit_card_unbilled,
+      installments: "02/06",
+      totalAmount: 679990,
+    });
+  });
+});
+
+describe("standardizeScrapeResult", () => {
+  it("keeps account balance while cleaning credit card movements", () => {
+    const res = standardizeScrapeResult({
+      success: true,
+      bank: "falabella",
+      accounts: [
+        {
+          label: "Cuenta Corriente 1234",
+          balance: 500000,
+          movements: [
+            {
+              date: "2026-11-27",
+              description: "CARGO",
+              amount: -10000,
+              balance: 500000,
+              source: MOVEMENT_SOURCE.account,
+            },
+          ],
+        },
+      ],
+      creditCards: [
+        {
+          label: "CMR ****1234",
+          movements: [
+            {
+              date: "2026-11-27",
+              description: "COMPRA",
+              amount: -25000,
+              balance: 0,
+              source: MOVEMENT_SOURCE.credit_card_unbilled,
+              installments: "01/01",
+              totalAmount: 25000,
+              card: "****1234",
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(res.accounts?.[0].movements[0]).toEqual({
+      date: "27-11-2026",
+      description: "CARGO",
+      amount: -10000,
+      balance: 500000,
+      source: MOVEMENT_SOURCE.account,
+    });
+    expect(res.creditCards?.[0].movements?.[0]).toEqual({
+      date: "27-11-2026",
+      description: "COMPRA",
+      amount: -25000,
+      source: MOVEMENT_SOURCE.credit_card_unbilled,
+    });
   });
 });

@@ -155,7 +155,11 @@ Ejemplos:
 
   if (flags.has("--movements")) {
     const accountMovements = result.accounts?.flatMap((a) => a.movements) ?? [];
-    const cardMovements = result.creditCards?.flatMap((c) => c.movements ?? []) ?? [];
+    const cardMovements =
+      result.creditCards?.flatMap((c) => {
+        const cardTag = c.label.match(/\*{4}\d{4}/)?.[0] ?? c.label;
+        return (c.movements ?? []).map((m) => ({ ...m, card: m.card ?? cardTag }));
+      }) ?? [];
     console.log(JSON.stringify([...accountMovements, ...cardMovements], null, indent));
   } else {
     const { screenshot: _, ...output } = result;

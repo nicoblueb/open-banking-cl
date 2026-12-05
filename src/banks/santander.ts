@@ -222,7 +222,7 @@ export function buildSantanderAccountBalance(
   fallbackBalance?: number,
 ): AccountBalance {
   const movements = deduplicateMovements(rawMovements);
-  const withBalance = movements.find((m) => m.balance > 0);
+  const withBalance = movements.find((m) => (m.balance ?? 0) > 0);
   const balance = withBalance?.balance ?? fallbackBalance;
   return {
     ...(label ? { label } : {}),
@@ -673,7 +673,7 @@ async function scrapeSantander(
       acctMovements = await paginateAndExtract(page, extractAccountMovements, debugLog);
     }
 
-    const hasMovementBalance = acctMovements.some((m) => m.balance > 0);
+    const hasMovementBalance = acctMovements.some((m) => (m.balance ?? 0) > 0);
     const fallbackBalance = hasMovementBalance ? undefined : await extractBalance(page);
     const accountEntry = buildSantanderAccountBalance(
       account.label || undefined,

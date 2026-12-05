@@ -1,7 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import type { Page } from "puppeteer-core";
-import type { BankMovement, CardOwner } from "./types.js";
+import type { BankMovement, CardOwner, ScrapeResult } from "./types.js";
 import { CARD_OWNER } from "./types.js";
 
 /**
@@ -194,13 +194,71 @@ export function normalizeDate(raw: string): string {
 // ─── Movements ────────────────────────────────────────────────
 
 /**
- * Normaliza cuotas a formato NN/NN (ej: "1/3" → "01/03", "01/1" → "01/01").
+ * Normaliza cuotas a formato NN/NN (ej: "1/3" → "01/03").
+ * Omite compras de 1 cuota o pagos ("01/01", "00/00") devolviendo undefined.
  */
 export function normalizeInstallments(raw?: string): string | undefined {
   if (!raw) return undefined;
   const match = raw.trim().match(/^(\d{1,2})\/(\d{1,2})$/);
-  if (!match) return raw.trim();
+  if (!match) return raw.trim() || undefined;
+  const total = parseInt(match[2], 10);
+  if (total <= 1) return undefined;
   return `${match[1].padStart(2, "0")}/${match[2].padStart(2, "0")}`;
+}
+
+/**
+ * Estandariza un movimiento de tarjeta de crédito:
+ * - fecha dd-mm-yyyy
+ * - omite balance=0 y card (ya presente en creditCards[].label)
+ * - omite installments para 1 cuota ("01/01") y totalAmount redundante
+ */
+export function standardizeCreditCardMovement(m: BankMovement): BankMovement {
+  const installments = normalizeInstallments(m.installments);
+  const totalAmount =
+    installments && m.totalAmount !== undefined && m.totalAmount !== Math.abs(m.amount)
+      ? m.totalAmount
+      : undefined;
+
+  return {
+    date: normalizeDate(m.date),
+    description: m.description,
+    amount: m.amount,
+    ...(m.balance ? { balance: m.balance } : {}),
+    source: m.source,
+    ...(m.owner ? { owner: m.owner } : {}),
+    ...(installments ? { installments } : {}),
+    ...(totalAmount !== undefined ? { totalAmount } : {}),
+  };
+}
+
+/**
+ * Estandariza un ScrapeResult completo para garantizar formato homogéneo entre bancos.
+ */
+export function standardizeScrapeResult(result: ScrapeResult): ScrapeResult {
+  return {
+    ...result,
+    ...(result.accounts
+      ? {
+          accounts: result.accounts.map((account) => ({
+            ...account,
+            movements: account.movements.map((m) => ({
+              ...m,
+              date: normalizeDate(m.date),
+            })),
+          })),
+        }
+      : {}),
+    ...(result.creditCards
+      ? {
+          creditCards: result.creditCards.map((card) => ({
+            ...card,
+            ...(card.movements
+              ? { movements: card.movements.map(standardizeCreditCardMovement) }
+              : {}),
+          })),
+        }
+      : {}),
+  };
 }
 
 /**
@@ -222,7 +280,7 @@ export function deduplicateMovements(movements: BankMovement[]): BankMovement[] 
     // API-sourced movements have balance=0 (we don't get per-movement balance from the API).
     // These should never be deduplicated — the API is authoritative and two identical
     // charges (e.g. same toll twice in a day) are both real transactions.
-    if (m.balance === 0) return true;
+    if (!m.balance) return true;
 
     // HTML-scraped movements carry the running account balance after each transaction.
     // The same row re-fetched across paginated pages will have the same balance,

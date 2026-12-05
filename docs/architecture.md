@@ -20,10 +20,14 @@ CLI / Library caller
         └── src/utils.ts                          (montos chilenos, fechas, deduplicación, RUT)
 ```
 
-## Contrato de salida (`ScrapeResult` v3)
+## Contrato de salida (`ScrapeResult` v3 estandarizado)
 
-- `accounts`: array de cuentas bancarias (`AccountBalance`), cada una con `label`, `balance` y sus propios `movements` (`source: "account"`).
+- `accounts`: array de cuentas bancarias (`AccountBalance`), cada una con `label`, `balance` y sus propios `movements` (`source: "account"`, con `balance` por movimiento).
 - `creditCards`: array de tarjetas de crédito (`CreditCardBalance`), cada una con `label`, cupos (`national`, `international`), ciclo de facturación y sus propios `movements` (`source: "credit_card_unbilled" | "credit_card_billed"`).
+- **Estandarización automática (`standardizeScrapeResult` en `src/utils.ts`):**
+  - `date` siempre en formato `dd-mm-yyyy`.
+  - En `creditCards[].movements` se omiten `balance: 0` y `card` (ya presente en `creditCards[].label`; el CLI reinyecta `card` al usar `--movements`).
+  - `installments` y `totalAmount` solo se incluyen cuando es una compra en más de 1 cuota (se omiten `"01/01"` y `totalAmount === |amount|`).
 - `movements` y `balance` en la raíz están `@deprecated` y solo se mantienen por compatibilidad temporal.
 
 ## Estrategia de extracción preferida

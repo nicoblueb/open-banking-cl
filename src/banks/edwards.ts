@@ -324,7 +324,7 @@ async function scrapeEdwards(
   progress(`Listo — ${movements.length} movimientos totales`);
 
   let balance: number | undefined;
-  const withBalance = movements.find((m) => m.balance > 0);
+  const withBalance = movements.find((m) => (m.balance ?? 0) > 0);
   if (withBalance) balance = withBalance.balance;
   if (balance === undefined || balance === 0) balance = await extractBalance(page);
 
