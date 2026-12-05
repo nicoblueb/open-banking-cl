@@ -1,5 +1,5 @@
 import type { Frame, Page } from "puppeteer-core";
-import type { BankMovement, BankScraper, ScrapeResult, ScraperOptions } from "../types.js";
+import type { BankMovement, BankScraper, CreditCardBalance, ScrapeResult, ScraperOptions } from "../types.js";
 import { MOVEMENT_SOURCE } from "../types.js";
 import { deduplicateMovements, closePopups, delay, normalizeDate, parseChileanAmount } from "../utils.js";
 import { createInterceptor } from "../intercept.js";
@@ -171,6 +171,8 @@ const TWO_FACTOR_CONFIG = {
     return handle ? await handle.contentFrame() : null;
   },
 };
+
+const CREDIT_CARD_SLIDES = "lib-carousel .swiper-slide";
 
 // ─── Santander-specific helpers ──────────────────────────────────────
 
@@ -465,61 +467,80 @@ async function scrapeSantander(
   }
   movements = deduplicateMovements(movements);
 
+  const withBalance = movements.find((m) => m.balance > 0);
+  const balance = withBalance?.balance ?? await extractBalance(page);
+  if (withBalance) {
+    debugLog.push(`  Balance from movements: $${balance?.toLocaleString("es-CL")}`);
+  }
+
   // 7b. Credit card movements
   debugLog.push("7b. Navigating to credit card movements...");
   progress("Extrayendo movimientos de tarjeta de crédito...");
+  const creditCards: CreditCardBalance[] = [];
   const tcReady = await navigateToCreditCardSection(page, debugLog);
   if (tcReady) {
-    if (await clickTcTab(page, "movimientos por facturar")) {
-      const unbilledCaptures = await interceptor.waitFor("santander-credit-card-unbilled", 10_000);
-      if (unbilledCaptures.length > 0) {
-        const unbilledMovements = normalizeSantanderUnbilledApiMovements(unbilledCaptures);
-        movements.push(...unbilledMovements);
-        debugLog.push(`  CC API (unbilled): ${unbilledMovements.length} movement(s)`);
-      } else {
-        debugLog.push("  CC API (unbilled): no data, falling back to HTML extraction");
-        const unbilled = await extractCreditCardMovements(page, "unbilled");
-        movements.push(...unbilled);
-        debugLog.push(`  TC por facturar: ${unbilled.length} movement(s)`);
+    const cards = await page.$$eval(CREDIT_CARD_SLIDES, (slides) =>
+      slides.flatMap((slide, index) => {
+        const product = slide.querySelector("lib-slide-tcr .container-tcr");
+        if (!product) return [];
+        const name = product.querySelector("p")?.textContent?.trim() || "Tarjeta de crédito";
+        const suffix = product.querySelector(".product")?.textContent?.match(/\d{4}\s*$/)?.[0].trim();
+        const card = suffix ? `****${suffix}` : undefined;
+        return [{ index, card, label: card ? `${name} ${card}` : `${name} #${index + 1}` }];
+      }),
+    );
+    const tabs = [
+      { tab: "unbilled", title: "movimientos por facturar", normalize: normalizeSantanderUnbilledApiMovements },
+      { tab: "billed", title: "movimientos facturados", normalize: normalizeSantanderBilledApiMovements },
+    ] as const;
+
+    for (const { index, card, label } of cards) {
+      const cardMovements: BankMovement[] = [];
+      creditCards.push({ label, movements: cardMovements });
+
+      const isActive = await page.$$eval(CREDIT_CARD_SLIDES, (slides, i) =>
+        slides[i]?.classList.contains("swiper-slide-active"), index);
+      if (!isActive) {
+        const bullet = `lib-carousel .swiper-pagination-bullet[aria-label="Go to slide ${index + 1}"]`;
+        const selected = await page.$eval(bullet, (el) => (el as HTMLElement).click())
+          .then(() => page.waitForFunction((selector, i) =>
+            document.querySelectorAll(selector)[i]?.classList.contains("swiper-slide-active"),
+            { timeout: 5000 }, CREDIT_CARD_SLIDES, index))
+          .catch(() => null);
+        if (!selected) {
+          debugLog.push(`  Could not select credit card: ${label}`);
+          continue;
+        }
+        await selected.dispose();
+      }
+
+      for (const { tab, title, normalize } of tabs) {
+        const endpoint = `santander-credit-card-${tab}`;
+        const after = interceptor.getAll(endpoint).length;
+        if (!await clickTcTab(page, title)) {
+          debugLog.push(`  Credit card ${label}: could not open ${title}`);
+          continue;
+        }
+        const captures = await interceptor.waitFor(endpoint, 10_000, after);
+        const rows = captures.length ? normalize(captures) : await extractCreditCardMovements(page, tab);
+        cardMovements.push(...rows.map((row) => ({ ...row, ...(card ? { card } : {}) })));
+        debugLog.push(`  Credit card ${label} (${tab}, ${captures.length ? "API" : "HTML"}): ${rows.length} movement(s)`);
       }
     }
-    if (await clickTcTab(page, "movimientos facturados")) {
-      const billedCaptures = await interceptor.waitFor("santander-credit-card-billed", 10_000);
-      if (billedCaptures.length > 0) {
-        const billedMovements = normalizeSantanderBilledApiMovements(billedCaptures);
-        movements.push(...billedMovements);
-        debugLog.push(`  CC API (billed): ${billedMovements.length} movement(s)`);
-      } else {
-        debugLog.push("  CC API (billed): no data, falling back to HTML extraction");
-        const billed = await extractCreditCardMovements(page, "billed");
-        movements.push(...billed);
-        debugLog.push(`  TC facturados: ${billed.length} movement(s)`);
-      }
-    }
+    if (!cards.length) debugLog.push("  No credit cards found in the carousel.");
   } else {
     debugLog.push("  Could not open credit card section.");
   }
-  movements = deduplicateMovements(movements);
 
-  // 8. Balance
-  let balance: number | undefined;
-  const withBalance = movements.find((m) => m.balance > 0);
-  if (withBalance) {
-    balance = withBalance.balance;
-    debugLog.push(`  Balance from movements: $${balance.toLocaleString("es-CL")}`);
-  }
-  if (balance === undefined || balance === 0) {
-    balance = await extractBalance(page);
-  }
-
-  debugLog.push(`8. Extracted ${movements.length} movement(s)`);
-  progress(`Listo — ${movements.length} movimientos totales`);
+  const movementCount = movements.length + creditCards.reduce((sum, card) => sum + (card.movements?.length ?? 0), 0);
+  debugLog.push(`8. Extracted ${movementCount} movement(s)`);
+  progress(`Listo — ${movementCount} movimientos totales`);
   debugLog.push(balance !== undefined ? `9. Balance: $${balance.toLocaleString("es-CL")}` : "9. Balance not found");
 
   await doSave(page, "05-final");
   const ss = doScreenshots ? ((await page.screenshot({ encoding: "base64", fullPage: true })) as string) : undefined;
 
-  return { success: true, bank, accounts: [{ balance, movements }], screenshot: ss, debug: debugLog.join("\n") };
+  return { success: true, bank, accounts: [{ balance, movements }], creditCards, screenshot: ss, debug: debugLog.join("\n") };
 }
 
 // ─── Export ──────────────────────────────────────────────────────────

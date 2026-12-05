@@ -92,6 +92,16 @@ describe("createInterceptor", () => {
     expect(result).toEqual([{ value: 42 }]);
   });
 
+  it("waitFor skips captures from an earlier selection", async () => {
+    const { page, simulateCapture } = mockPage();
+    const interceptor = await createInterceptor(page, [{ id: "card", urlPrefix: "https://x.cl" }]);
+    simulateCapture("card", { card: "first" });
+    const after = interceptor.getAll("card").length;
+    expect(await interceptor.waitFor("card", 0, after)).toEqual([]);
+    simulateCapture("card", { card: "second" });
+    expect(await interceptor.waitFor("card", 500, after)).toEqual([{ card: "second" }]);
+  });
+
   it("waitFor returns empty array when timeout expires with no data", async () => {
     const { page } = mockPage();
     const interceptor = await createInterceptor(page, [{ id: "slow", urlPrefix: "https://x.cl" }]);

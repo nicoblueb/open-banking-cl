@@ -11,10 +11,10 @@ export interface Interceptor {
   /** Returns all captured response bodies for the given endpoint id */
   getAll(id: string): unknown[];
   /**
-   * Waits until at least one response has been captured for the given endpoint id.
-   * Returns the captured responses, or an empty array if the timeout is reached.
+   * Waits for responses after the first `after` captures for the endpoint.
+   * Returns the new captures, or an empty array if the timeout is reached.
    */
-  waitFor(id: string, timeoutMs?: number): Promise<unknown[]>;
+  waitFor(id: string, timeoutMs?: number, after?: number): Promise<unknown[]>;
 }
 
 /**
@@ -137,14 +137,14 @@ export async function createInterceptor(
       return captures.get(id) ?? [];
     },
 
-    async waitFor(id: string, timeoutMs = 10_000): Promise<unknown[]> {
+    async waitFor(id: string, timeoutMs = 10_000, after = 0): Promise<unknown[]> {
       const deadline = Date.now() + timeoutMs;
       while (Date.now() < deadline) {
         const data = captures.get(id);
-        if (data && data.length > 0) return data;
+        if (data && data.length > after) return data.slice(after);
         await sleep(200);
       }
-      return captures.get(id) ?? [];
+      return captures.get(id)?.slice(after) ?? [];
     },
   };
 }
