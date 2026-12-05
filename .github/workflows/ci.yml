@@ -35,8 +35,8 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Lint (Biome)
-        run: npm run lint
+      - name: Lint & format check (Biome)
+        run: npm run check
 
       - name: Build
         run: npm run build
