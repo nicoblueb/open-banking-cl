@@ -1,7 +1,7 @@
 {
-  "name": "open-banking-chile",
+  "name": "open-banking-cl",
   "version": "2.0.0",
-  "description": "Scrapers open source para bancos chilenos. Obtén tus movimientos y saldo como JSON. Open source scrapers for Chilean banks.",
+  "description": "Scrapers open source para bancos chilenos. Obtén tus movimientos, saldos y tarjetas como JSON.",
   "type": "module",
   "main": "dist/index.cjs",
   "module": "dist/index.js",
@@ -17,15 +17,30 @@
     "dist"
   ],
   "bin": {
+    "open-banking-cl": "dist/cli.js",
     "open-banking-chile": "dist/cli.js"
   },
   "scripts": {
     "build": "tsup",
     "dev": "tsup --watch",
     "start": "node dist/cli.js",
-    "prepare": "npm run build",
+    "prepare": "husky",
+    "prepublishOnly": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome lint src",
+    "format": "biome format --write src",
+    "check": "biome check src",
+    "check:fix": "biome check --write src",
     "test": "vitest run",
     "test:watch": "vitest"
+  },
+  "lint-staged": {
+    "src/**/*.{ts,js,mjs,cjs,json}": [
+      "biome check --write --no-errors-on-unmatched"
+    ],
+    "*.json": [
+      "biome format --write --no-errors-on-unmatched"
+    ]
   },
   "keywords": [
     "open-banking",
@@ -43,11 +58,11 @@
     "movimientos",
     "cartola"
   ],
-  "author": "Kai Horwitz <kai@makana.cl>",
+  "author": "Nicolás Cortez (based on open-banking-chile by Kai Horwitz)",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/kaihv/open-banking-chile.git"
+    "url": "https://github.com/nicoblueb/open-banking-cl.git"
   },
   "engines": {
     "node": ">=18"
@@ -59,7 +74,10 @@
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
     "@types/node": "^20",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.6.3",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",
     "vitest": "^3.2.4"

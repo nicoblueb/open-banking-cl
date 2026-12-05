@@ -34,99 +34,91 @@ export async function createInterceptor(
   const captures = new Map<string, unknown[]>();
 
   // Bridge: called from browser context → stores data in Node.js
-  await page.exposeFunction(
-    "__obcCapture",
-    (id: string, dataJson: string) => {
-      try {
-        const data: unknown = JSON.parse(dataJson);
-        const existing = captures.get(id) ?? [];
-        existing.push(data);
-        captures.set(id, existing);
-      } catch {
-        // Ignore malformed JSON
-      }
-    },
-  );
+  await page.exposeFunction("__obcCapture", (id: string, dataJson: string) => {
+    try {
+      const data: unknown = JSON.parse(dataJson);
+      const existing = captures.get(id) ?? [];
+      existing.push(data);
+      captures.set(id, existing);
+    } catch {
+      // Ignore malformed JSON
+    }
+  });
 
   // Inject the fetch/XHR wrappers before any document loads
-  await page.evaluateOnNewDocument(
-    (endpointsJson: string) => {
-      const eps = JSON.parse(endpointsJson) as Array<{ id: string; urlPrefix: string }>;
+  await page.evaluateOnNewDocument((endpointsJson: string) => {
+    const eps = JSON.parse(endpointsJson) as Array<{ id: string; urlPrefix: string }>;
 
-      function matchEndpoint(url: string): { id: string; urlPrefix: string } | undefined {
-        return eps.find((e) => url.startsWith(e.urlPrefix));
+    function matchEndpoint(url: string): { id: string; urlPrefix: string } | undefined {
+      return eps.find((e) => url.startsWith(e.urlPrefix));
+    }
+
+    function capture(id: string, data: unknown): void {
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (window as any).__obcCapture(id, JSON.stringify(data));
+      } catch {
+        // Bridge not yet ready — ignore
+      }
+    }
+
+    // ── Wrap fetch ──────────────────────────────────────────────
+    const originalFetch = window.fetch;
+    window.fetch = async (...args: Parameters<typeof fetch>): Promise<Response> => {
+      const url =
+        typeof args[0] === "string"
+          ? args[0]
+          : args[0] instanceof Request
+            ? args[0].url
+            : String(args[0]);
+
+      const ep = matchEndpoint(url);
+      const response = await originalFetch.apply(window, args);
+
+      if (ep) {
+        response
+          .clone()
+          .json()
+          .then((data: unknown) => capture(ep.id, data))
+          .catch(() => {});
       }
 
-      function capture(id: string, data: unknown): void {
-        try {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          (window as any).__obcCapture(id, JSON.stringify(data));
-        } catch {
-          // Bridge not yet ready — ignore
-        }
+      return response;
+    };
+
+    // ── Wrap XHR ────────────────────────────────────────────────
+    const origOpen = XMLHttpRequest.prototype.open;
+    const origSend = XMLHttpRequest.prototype.send;
+
+    XMLHttpRequest.prototype.open = function (
+      method: string,
+      url: string | URL,
+      ...rest: [boolean?, string?, string?]
+    ): void {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (this as any).__obcEp = matchEndpoint(String(url));
+      origOpen.apply(this, [method, url, ...rest] as Parameters<typeof origOpen>);
+    };
+
+    XMLHttpRequest.prototype.send = function (...args: Parameters<typeof origSend>): void {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const ep = (this as any).__obcEp as { id: string } | undefined;
+      if (ep) {
+        this.addEventListener("load", function (this: XMLHttpRequest) {
+          try {
+            const data: unknown =
+              this.responseType === "json"
+                ? this.response
+                : (JSON.parse(this.responseText) as unknown);
+            capture(ep.id, data);
+          } catch {
+            // Ignore parse errors
+          }
+        });
       }
-
-      // ── Wrap fetch ──────────────────────────────────────────────
-      const originalFetch = window.fetch;
-      window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Response> {
-        const url =
-          typeof args[0] === "string"
-            ? args[0]
-            : args[0] instanceof Request
-              ? args[0].url
-              : String(args[0]);
-
-        const ep = matchEndpoint(url);
-        const response = await originalFetch.apply(window, args);
-
-        if (ep) {
-          response
-            .clone()
-            .json()
-            .then((data: unknown) => capture(ep.id, data))
-            .catch(() => {});
-        }
-
-        return response;
-      };
-
-      // ── Wrap XHR ────────────────────────────────────────────────
-      const origOpen = XMLHttpRequest.prototype.open;
-      const origSend = XMLHttpRequest.prototype.send;
-
-      XMLHttpRequest.prototype.open = function (
-        method: string,
-        url: string | URL,
-        ...rest: [boolean?, string?, string?]
-      ): void {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (this as any).__obcEp = matchEndpoint(String(url));
-        return origOpen.apply(this, [method, url, ...rest] as Parameters<typeof origOpen>);
-      };
-
-      XMLHttpRequest.prototype.send = function (
-        ...args: Parameters<typeof origSend>
-      ): void {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const ep = (this as any).__obcEp as { id: string } | undefined;
-        if (ep) {
-          this.addEventListener("load", function (this: XMLHttpRequest) {
-            try {
-              const data: unknown =
-                this.responseType === "json"
-                  ? this.response
-                  : (JSON.parse(this.responseText) as unknown);
-              capture(ep.id, data);
-            } catch {
-              // Ignore parse errors
-            }
-          });
-        }
-        return origSend.apply(this, args);
-      };
-    },
-    JSON.stringify(endpoints),
-  );
+      origSend.apply(this, args);
+    };
+  }, JSON.stringify(endpoints));
 
   function sleep(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));

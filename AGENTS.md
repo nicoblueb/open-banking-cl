@@ -1,56 +1,76 @@
-# Open Banking Chile
+# open-banking-cl — Agent Guidelines & Guardrails
 
-## For all Agents (open standard)
+> Fuente única de verdad para agentes de IA y desarrolladores que trabajen en este repositorio.
+> Basado en [kaihv/open-banking-chile](https://github.com/kaihv/open-banking-chile) (MIT).
 
-### What this project does
-Open source multi-bank scraping framework for Chilean banks. Extracts movements and balances as JSON using Puppeteer (headless Chrome). Plugin architecture for adding new banks.
+## Qué hace este proyecto
 
-### Currently supported banks
-- Banco Falabella (`falabella`)
+Framework local en TypeScript para extraer cuentas, tarjetas de crédito, cupos y movimientos de bancos chilenos como JSON (`ScrapeResult`), usando automatización de navegador (`puppeteer-core` / `playwright-core`) e intercepción de respuestas JSON.
 
-### Setup
+## Comandos clave
+
 ```bash
-git clone https://github.com/kaihv/open-banking-chile.git
-cd open-banking-chile
-npm install && npm run build
-cp .env.example .env  # edit with credentials
+npm run typecheck   # tsc --noEmit
+npm run check       # biome check src (lint + format + imports)
+npm run check:fix   # biome check --write src
+npm run build       # tsup -> dist/
+npm test            # vitest run (tests unitarios con fixtures)
 ```
 
-### Usage
+Ejecución local de un scraper (requiere `.env` con credenciales):
+
 ```bash
-# CLI
-source .env && node dist/cli.js --bank falabella --pretty
-
-# Library
-import { getBank } from "open-banking-chile";
-const result = await getBank("falabella")!.scrape({ rut: "...", password: "..." });
+source .env && node dist/cli.js --bank santander --pretty
+source .env && node dist/cli.js --bank santander --screenshots --headful
 ```
 
-### Adding a new bank
-1. Create `src/banks/<id>.ts` implementing `BankScraper` from `src/types.ts`
-2. Register in `src/index.ts`
-3. See CONTRIBUTING.md for details
+## Estructura del código
 
-### File structure
+```text
+src/
+├── types.ts                  # Contratos: BankScraper, ScrapeResult, AccountBalance, CreditCardBalance, BankMovement
+├── index.ts                  # Registro de bancos (getBank, listBanks)
+├── cli.ts                    # CLI (--bank, --list, --movements, --screenshots, --headful, --pretty)
+├── utils.ts                  # Utilidades compartidas (parseChileanAmount, normalizeDate, deduplicateMovements, findChrome)
+├── intercept.ts              # Intercepción de respuestas fetch/XHR
+├── infrastructure/
+│   ├── browser.ts            # Arranque de Chrome/Chromium y sesión
+│   ├── scraper-runner.ts     # Ciclo de vida (validación, launch, scrapeFn, logout, close)
+│   └── downloader.ts         # Descarga de cartolas (XLSX/CSV/PDF)
+├── actions/                  # Bloques reutilizables (login, navigation, extraction, balance, credit-card, pagination, two-factor)
+└── banks/                    # Un archivo por banco implementando BankScraper (+ *.test.ts)
 ```
-src/banks/falabella.ts  — Banco Falabella scraper
-src/types.ts            — BankScraper, BankMovement, ScrapeResult interfaces
-src/utils.ts            — Shared utilities
-src/index.ts            — Bank registry
-src/cli.ts              — CLI entry point
-```
 
-### Security
-All local, no external servers, credentials via env vars only.
+## Guardrails de seguridad (OBLIGATORIO)
 
-## Scraper development workflow
+1. **Nunca exponer credenciales ni datos personales reales:**
+   - Jamás hardcodear RUTs, contraseñas, números de cuenta, tarjetas, nombres de titulares ni saldos reales en código, tests, commits, logs o issues.
+   - Nunca leer ni incluir `.env`, `debug/`, `screenshots/` o cartolas descargadas en commits ni en ejemplos de documentación.
+   - Si agregas fixtures para tests, **anonimiza** todos los identificadores, montos sensibles, descripciones personales y últimos 4 dígitos.
+2. **Todo local, cero telemetría externa:**
+   - El scraper solo debe comunicarse con el portal oficial del banco seleccionado.
+   - Nunca enviar credenciales ni datos bancarios a servidores externos.
+3. **No deshabilitar validaciones ni hooks:**
+   - No usar `--no-verify` para saltarse `.husky/pre-commit`.
+   - No ejecutar scrapers contra cuentas reales desde CI (GitHub Actions solo corre tests unitarios).
 
-When extending bank scrapers (e.g. Banco Edwards/Banco Chile), follow this procedure:
+## Workflow obligatorio para desarrollar o corregir scrapers
 
-1. **Get to a point** — Run the scraper and reach the target page (e.g. post-login dashboard).
-2. **Scrape page** — Save HTML with `--screenshots` (writes to `debug/*.html` when enabled).
-3. **Analyze scraped HTML** — Inspect the DOM to identify selectors, menu labels, and structure.
-4. **Implement** — Add or adjust navigation/extraction logic based on findings.
-5. **Start again** — Run scraper, verify, then repeat for the next step (e.g. movements page).
+Cuando modifiques o extiendas un banco (ej. Santander, Falabella, BChile, BCI):
 
-Do not skip step 2–3. Do not implement without inspecting the scraped HTML first.
+1. **Reproducir hasta el punto objetivo** — Ejecuta el scraper con `--screenshots` (y `--headful` si es necesario) para llegar a la vista que falla o quieres extender.
+2. **Capturar evidencia** — Inspecciona el HTML guardado en `debug/*.html` o los payloads JSON interceptados.
+3. **Analizar primero, programar después** — Nunca adivines selectores, etiquetas de menú ni estructuras JSON sin haber verificado la captura real.
+4. **Priorizar intercepción de API sobre scraping de DOM** — Si el portal consume APIs JSON internas, prefiere interceptarlas y escribir funciones puras de parseo (fáciles de testear en `*.test.ts`).
+5. **Agregar tests unitarios** — Cada fix o nueva funcionalidad de parseo/normalización debe llevar un test en `src/banks/<banco>.test.ts` o `src/*.test.ts` usando fixtures anonimizados.
+6. **Verificar antes de dar por terminado:**
+   ```bash
+   npm run typecheck && npm run check && npm run build && npm test
+   ```
+
+## Reglas de calidad y arquitectura
+
+- **Contratos v3:** Los movimientos viven dentro de `accounts[i].movements` y `creditCards[i].movements` (evitar depender de los campos `@deprecated` `result.movements` y `result.balance`).
+- **Funciones puras para parsers:** Separa la lógica de transformación/parseo del código de Puppeteer/Playwright para poder testearla en Vitest sin abrir Chrome.
+- **Formato y lint:** Todo archivo tocado debe pasar `biome check` y `tsc --noEmit` sin errores.
+- **Documentación adicional:** Consulta `docs/architecture.md`, `docs/adding-a-bank.md` y `docs/testing.md`.

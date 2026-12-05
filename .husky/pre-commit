@@ -1,0 +1,12 @@
+#!/usr/bin/env sh
+# Guardrail: block accidentally committing sensitive banking artifacts or credentials
+FORBIDDEN=$(git diff --cached --name-only | grep -E '(^\.env($|\.)|^debug/|^screenshots/|\.(png|jpg|jpeg|pdf|xlsx|xls|csv)$)' | grep -v '^\.env\.example$' || true)
+if [ -n "$FORBIDDEN" ]; then
+  echo "❌ Commit bloqueado: detectados archivos sensibles o artefactos de scraping:"
+  echo "$FORBIDDEN"
+  echo "Quítalos del staging con 'git reset HEAD <archivo>' y verifica .gitignore."
+  exit 1
+fi
+
+npx lint-staged
+npm run typecheck

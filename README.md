@@ -1,8 +1,16 @@
-# Open Banking Chile
+# open-banking-cl
 
-Scrapers open source para bancos chilenos. Obtén tus movimientos bancarios y saldo como JSON limpio.
+Scrapers open source para bancos chilenos. Obtén tus movimientos bancarios, saldos y tarjetas de crédito como JSON limpio, 100% local.
 
-> **Disclaimer**: Este proyecto no está afiliado con ningún banco. Úsalo bajo tu propia responsabilidad y solo con tus propias credenciales.
+> **Origen y atribución:** Este proyecto es mantenido independientemente a partir de [kaihv/open-banking-chile](https://github.com/kaihv/open-banking-chile) (licencia MIT, creado por Kai Horwitz y contribuidores).
+>
+> **Disclaimer:** Este proyecto no está afiliado con ningún banco. Úsalo bajo tu propia responsabilidad y solo con tus propias credenciales.
+
+### Documentación del repositorio
+- [Arquitectura](docs/architecture.md)
+- [Guía para agregar o mantener un banco](docs/adding-a-bank.md)
+- [Testing y fixtures anonimizados](docs/testing.md)
+- [Guía para agentes de IA y guardrails](AGENTS.md)
 
 ## Migración v2 → v3
 

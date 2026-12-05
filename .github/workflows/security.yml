@@ -1,0 +1,34 @@
+name: Security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  secrets-and-artifacts:
+    name: Secret & sensitive artifact guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Block tracked sensitive artifacts
+        run: |
+          FORBIDDEN=$(git ls-files | grep -E '(^\.env($|\.)|^debug/|^screenshots/|\.(png|jpg|jpeg|pdf|xlsx|xls|csv)$)' | grep -v '^\.env\.example$' || true)
+          if [ -n "$FORBIDDEN" ]; then
+            echo "::error::Tracked sensitive files or scraping artifacts detected:"
+            echo "$FORBIDDEN"
+            exit 1
+          fi
+
+      - name: Scan for leaked secrets (Gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
