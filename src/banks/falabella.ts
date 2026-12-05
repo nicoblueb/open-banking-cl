@@ -234,22 +234,54 @@ async function login(
 
 // ─── Account movements ──────────────────────────────────────────
 
+/**
+ * Extracts a clean account label (e.g. "Cuenta Corriente 123456789") from a Falabella dashboard link.
+ */
+export function parseFalabellaAccountLabel(text?: string | null): string | undefined {
+  const cleaned = (text ?? "").replace(/\s+/g, " ").trim();
+  if (!cleaned) return undefined;
+  const match = cleaned.match(/Cuenta\s+(Corriente|Vista)(?:\s+N[°º.]?\s*|\s+)(\d[\d .-]*)/i);
+  if (match) return `Cuenta ${match[1]} ${match[2].trim()}`;
+  const typeOnly = cleaned.match(/Cuenta\s+(Corriente|Vista)/i);
+  return typeOnly ? `Cuenta ${typeOnly[1]}` : undefined;
+}
+
+/**
+ * Pure parser for CMR credit card limits from Falabella dashboard text.
+ */
+export function parseFalabellaCupos(text: string): Partial<CreditCardBalance> | null {
+  const labelMatch = text.match(/(CMR\s+\w+(?:\s+\w+)?)\s*\n?\s*[•·*\s]+\s*(\d{4})/i);
+  const label = labelMatch ? `${labelMatch[1]} ****${labelMatch[2]}` : "";
+  const cupoMatch = text.match(/\$([\d.,]+)\s*\n?\s*Cupo de compras/i);
+  const usadoMatch = text.match(/\$([\d.,]+)\s*\n?\s*Cupo utilizado/i);
+  const disponibleMatch = text.match(/\$([\d.,]+)\s*\n?\s*Cupo disponible/i);
+
+  if (!cupoMatch?.[1] && !disponibleMatch?.[1]) return null;
+  const total = cupoMatch?.[1] ? parseChileanAmount(cupoMatch[1]) : 0;
+  const used = usadoMatch?.[1] ? parseChileanAmount(usadoMatch[1]) : 0;
+  const available = disponibleMatch?.[1] ? parseChileanAmount(disponibleMatch[1]) : 0;
+  return { label: label || "CMR", national: { total, used, available } };
+}
+
 async function scrapeAccountMovements(
   page: Page,
   debugLog: string[],
   doScreenshots: boolean,
   progress: (s: string) => void,
-): Promise<{ movements: BankMovement[]; balance?: number }> {
+): Promise<{ label?: string; movements: BankMovement[]; balance?: number }> {
   debugLog.push("7. [Cuenta] Looking for account...");
   progress("Buscando cartola de cuenta...");
   await dismissMarketingModal(page);
 
-  // Try clicking on Cuenta Corriente product card
-  const ccLink = page.getByRole("link", { name: /Cuenta Corriente \d/ });
+  // Try clicking on Cuenta Corriente product card (.first() avoids strict-mode errors if multiple exist)
+  const ccLink = page.getByRole("link", { name: /Cuenta Corriente \d/ }).first();
   let navigated = false;
+  let label: string | undefined;
 
   if (await ccLink.isVisible({ timeout: 5000 }).catch(() => false)) {
     try {
+      const linkText = await ccLink.innerText().catch(() => "");
+      label = parseFalabellaAccountLabel(linkText);
       await ccLink.click();
       await page.waitForLoadState("networkidle").catch(() => {});
       await delay(3000);
@@ -316,7 +348,7 @@ async function scrapeAccountMovements(
     if (match) balance = parseInt(match[1].replace(/[^0-9]/g, ""), 10);
   }
 
-  return { movements, balance };
+  return { label, movements, balance };
 }
 
 async function tryExpandDateRange(page: Page, debugLog: string[]): Promise<void> {
@@ -642,26 +674,12 @@ async function extractCupos(
   debugLog: string[],
 ): Promise<Partial<CreditCardBalance> | null> {
   try {
-    const cupoData = await page.evaluate(() => {
-      const text = document.body?.innerText || "";
-      const labelMatch = text.match(/(CMR\s+\w+(?:\s+\w+)?)\s*\n?\s*[•·*\s]+\s*(\d{4})/i);
-      const label = labelMatch ? `${labelMatch[1]} ****${labelMatch[2]}` : "";
-      const cupoMatch = text.match(/\$([\d.,]+)\s*\n?\s*Cupo de compras/i);
-      const usadoMatch = text.match(/\$([\d.,]+)\s*\n?\s*Cupo utilizado/i);
-      const disponibleMatch = text.match(/\$([\d.,]+)\s*\n?\s*Cupo disponible/i);
-      return {
-        label,
-        cupo: cupoMatch?.[1],
-        usado: usadoMatch?.[1],
-        disponible: disponibleMatch?.[1],
-      };
-    });
-    if (!cupoData.cupo && !cupoData.disponible) return null;
-    const total = cupoData.cupo ? parseChileanAmount(cupoData.cupo) : 0;
-    const used = cupoData.usado ? parseChileanAmount(cupoData.usado) : 0;
-    const available = cupoData.disponible ? parseChileanAmount(cupoData.disponible) : 0;
+    const text = await page.evaluate(() => document.body?.innerText || "");
+    const parsed = parseFalabellaCupos(text);
+    if (!parsed?.national) return null;
+    const { total, used, available } = parsed.national;
     debugLog.push(`  CMR cupos: total=$${total}, used=$${used}, available=$${available}`);
-    return { label: cupoData.label || "CMR", national: { total, used, available } };
+    return parsed;
   } catch {
     return null;
   }
@@ -1123,12 +1141,11 @@ async function scrapeFalabella(options: ScraperOptions): Promise<ScrapeResult> {
     await screenshotIfEnabled(page, "04-post-login", doScreenshots, debugLog);
 
     // Phase 1: Account movements
-    const { movements: accountMovements, balance } = await scrapeAccountMovements(
-      page,
-      debugLog,
-      doScreenshots,
-      progress,
-    );
+    const {
+      label: accountLabel,
+      movements: accountMovements,
+      balance,
+    } = await scrapeAccountMovements(page, debugLog, doScreenshots, progress);
 
     // Phase 2: CMR credit card — navigate back to dashboard first
     debugLog.push("  Navigating back to dashboard for CMR...");
@@ -1176,7 +1193,13 @@ async function scrapeFalabella(options: ScraperOptions): Promise<ScrapeResult> {
     return {
       success: true,
       bank,
-      accounts: [{ balance, movements: deduplicateMovements(accountMovements) }],
+      accounts: [
+        {
+          ...(accountLabel ? { label: accountLabel } : {}),
+          balance,
+          movements: deduplicateMovements(accountMovements),
+        },
+      ],
       creditCards: [creditCard],
       screenshot: ss,
       debug: debugLog.join("\n"),
