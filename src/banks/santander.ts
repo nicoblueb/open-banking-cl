@@ -231,6 +231,84 @@ export function buildSantanderAccountBalance(
   };
 }
 
+export interface RawSantanderLimitSection {
+  header: string;
+  available: string | null;
+  used: string | null;
+  total: string | null;
+  currency: "CLP" | "USD";
+}
+
+/**
+ * Parses a USD amount formatted in Santander's Chilean locale ("." thousands, "," decimals).
+ */
+export function parseSantanderUsdAmount(text?: string | null): number {
+  const raw = (text ?? "").trim();
+  if (!raw) return 0;
+  const clean = raw.replace(/[^0-9.,-]/g, "");
+  const normalized = clean.replace(/\./g, "").replace(",", ".");
+  const amount = Number.parseFloat(normalized);
+  return Number.isNaN(amount) ? 0 : amount;
+}
+
+/**
+ * Pure transform from scraped `.balance__container` sections into national/international limits.
+ */
+export function parseSantanderCreditCardLimits(
+  sections: RawSantanderLimitSection[],
+): Pick<CreditCardBalance, "national" | "international"> {
+  const result: Pick<CreditCardBalance, "national" | "international"> = {};
+
+  for (const section of sections) {
+    if (!section.available && !section.used && !section.total) continue;
+
+    if (section.currency === "USD") {
+      result.international = {
+        used: Math.abs(parseSantanderUsdAmount(section.used)),
+        available: parseSantanderUsdAmount(section.available),
+        total: parseSantanderUsdAmount(section.total),
+        currency: "USD",
+      };
+      continue;
+    }
+
+    result.national = {
+      used: Math.abs(parseChileanAmount(section.used || "0")),
+      available: parseChileanAmount(section.available || "0"),
+      total: parseChileanAmount(section.total || "0"),
+    };
+  }
+
+  return result;
+}
+
+async function extractActiveCreditCardLimits(
+  page: Page,
+): Promise<Pick<CreditCardBalance, "national" | "international">> {
+  const sections = await page.evaluate((): RawSantanderLimitSection[] => {
+    const normalizeText = (value?: string | null) => value?.replace(/\s+/g, " ").trim() || "";
+    return Array.from(document.querySelectorAll(".card-detail .balance__container")).map(
+      (section) => {
+        const header = normalizeText(
+          (section.querySelector(".header .big") as HTMLElement | null)?.innerText ||
+            (section.querySelector(".header") as HTMLElement | null)?.innerText,
+        );
+        const text = normalizeText((section as HTMLElement).innerText);
+        const available = text.match(/Disponible\s+(?:USD|\$)?\s*([\d.,]+)/i)?.[1] || null;
+        const used = text.match(/Utilizado\s+(?:USD|\$)?\s*([\d.,]+)/i)?.[1] || null;
+        const total = text.match(/Autorizado\s+(?:USD|\$)?\s*([\d.,]+)/i)?.[1] || null;
+        const currency: "CLP" | "USD" =
+          header.toLowerCase().includes("dólar") || header.toLowerCase().includes("dolar")
+            ? "USD"
+            : "CLP";
+        return { header, available, used, total, currency };
+      },
+    );
+  });
+
+  return parseSantanderCreditCardLimits(sections);
+}
+
 async function listMovementAccounts(page: Page): Promise<MovementAccount[]> {
   const slideTexts = await page.evaluate(() => {
     const slides = Array.from(document.querySelectorAll("#tabs-carousel-movs .swiper-slide"));
@@ -645,50 +723,86 @@ async function scrapeSantander(
       },
     ] as const;
 
-    for (const { index, card, label } of cards) {
-      const cardMovements: BankMovement[] = [];
-      creditCards.push({ label, movements: cardMovements });
-
+    const selectCardSlide = async (index: number, label: string): Promise<boolean> => {
       const isActive = await page.$$eval(
         CREDIT_CARD_SLIDES,
         (slides, i) => slides[i]?.classList.contains("swiper-slide-active"),
         index,
       );
-      if (!isActive) {
-        const bullet = `lib-carousel .swiper-pagination-bullet[aria-label="Go to slide ${index + 1}"]`;
-        const selected = await page
-          .$eval(bullet, (el) => (el as HTMLElement).click())
-          .then(() =>
-            page.waitForFunction(
-              (selector, i) =>
-                document.querySelectorAll(selector)[i]?.classList.contains("swiper-slide-active"),
-              { timeout: 5000 },
-              CREDIT_CARD_SLIDES,
-              index,
-            ),
-          )
-          .catch(() => null);
-        if (!selected) {
-          debugLog.push(`  Could not select credit card: ${label}`);
-          continue;
-        }
-        await selected.dispose();
+      if (isActive) return true;
+
+      const bullet = `lib-carousel .swiper-pagination-bullet[aria-label="Go to slide ${index + 1}"]`;
+      const selected = await page
+        .$eval(bullet, (el) => (el as HTMLElement).click())
+        .then(() =>
+          page.waitForFunction(
+            (selector, i) =>
+              document.querySelectorAll(selector)[i]?.classList.contains("swiper-slide-active"),
+            { timeout: 5000 },
+            CREDIT_CARD_SLIDES,
+            index,
+          ),
+        )
+        .catch(() => null);
+      if (!selected) {
+        debugLog.push(`  Could not select credit card: ${label}`);
+        return false;
       }
+      await selected.dispose();
+      await delay(1000);
+      return true;
+    };
+
+    const cardEntries: Array<{
+      index: number;
+      card?: string;
+      label: string;
+      entry: CreditCardBalance;
+      movements: BankMovement[];
+    }> = cards.map(({ index, card, label }) => {
+      const movements: BankMovement[] = [];
+      const entry: CreditCardBalance = { label, movements };
+      creditCards.push(entry);
+      return { index, card, label, entry, movements };
+    });
+
+    // Pass 1: read national/international limits while still on the saldos_tc summary view
+    for (const item of cardEntries) {
+      if (!(await selectCardSlide(item.index, item.label))) continue;
+      const limits = await extractActiveCreditCardLimits(page);
+      if (limits.national) item.entry.national = limits.national;
+      if (limits.international) item.entry.international = limits.international;
+      if (limits.national || limits.international) {
+        const natStr = limits.national
+          ? `CLP avail=$${limits.national.available.toLocaleString("es-CL")}/total=$${limits.national.total.toLocaleString("es-CL")}`
+          : "no CLP";
+        const intStr = limits.international
+          ? `USD avail=${limits.international.available}/total=${limits.international.total}`
+          : "no USD";
+        debugLog.push(`  Credit card ${item.label} limits: ${natStr}; ${intStr}`);
+      }
+    }
+
+    // Pass 2: extract unbilled and billed movements per card (reverse order reuses last active slide)
+    for (const item of [...cardEntries].reverse()) {
+      if (!(await selectCardSlide(item.index, item.label))) continue;
 
       for (const { tab, title, normalize } of tabs) {
         const endpoint = `santander-credit-card-${tab}`;
         const after = interceptor.getAll(endpoint).length;
         if (!(await clickTcTab(page, title))) {
-          debugLog.push(`  Credit card ${label}: could not open ${title}`);
+          debugLog.push(`  Credit card ${item.label}: could not open ${title}`);
           continue;
         }
         const captures = await interceptor.waitFor(endpoint, 10_000, after);
         const rows = captures.length
           ? normalize(captures)
           : await extractCreditCardMovements(page, tab);
-        cardMovements.push(...rows.map((row) => ({ ...row, ...(card ? { card } : {}) })));
+        item.movements.push(
+          ...rows.map((row) => ({ ...row, ...(item.card ? { card: item.card } : {}) })),
+        );
         debugLog.push(
-          `  Credit card ${label} (${tab}, ${captures.length ? "API" : "HTML"}): ${rows.length} movement(s)`,
+          `  Credit card ${item.label} (${tab}, ${captures.length ? "API" : "HTML"}): ${rows.length} movement(s)`,
         );
       }
     }
