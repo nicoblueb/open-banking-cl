@@ -1,6 +1,20 @@
-# Contribuir a Open Banking Chile
+# Contribuir a `open-banking-cl`
 
-Queremos que este proyecto cubra todos los bancos de Chile. Si tienes cuenta en un banco que no está soportado, **tu contribución es bienvenida**.
+Queremos que este proyecto cubra todos los bancos de Chile con código limpio, seguro y mantenible. Si tienes cuenta en un banco que no está soportado o encuentras un bug, **tu contribución es bienvenida**.
+
+## Convenciones de Commits, PRs y Comentarios
+
+- **Commits atómicos:** Un cambio lógico por commit (no mezcles formateo con bugfixes o features). Cada commit debe compilar y pasar `npm test`.
+- **Formato de commits y títulos de PR (Conventional Commits, ≤ 72 caracteres):**
+  ```text
+  <tipo>(<alcance opcional>): <descripción breve>
+  ```
+  Tipos permitidos: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`.
+  - Ejemplos: `feat(santander): agregar cupos de tarjeta`, `fix(bci): corregir parseo de fecha`.
+  - Si el cambio no es trivial, explica el **por qué** en el cuerpo del commit (qué fallaba y por qué se eligió la solución).
+  - Este formato se valida automáticamente en `.husky/commit-msg` y en GitHub Actions para los títulos de PR.
+- **Comentarios en el código:** Usa JSDoc en funciones/tipos exportados y comentarios breves explicando el *por qué* (peculiaridades del portal, iframes, WAF). Evita dejar código comentado muerto.
+- **Estabilidad del contrato:** No rompas campos existentes de `ScrapeResult` (`src/types.ts`) sin documentarlo y versionarlo.
 
 ## Agregar un nuevo banco
 

@@ -70,7 +70,15 @@ Cuando modifiques o extiendas un banco (ej. Santander, Falabella, BChile, BCI):
 
 ## Reglas de calidad y arquitectura
 
-- **Contratos v3:** Los movimientos viven dentro de `accounts[i].movements` y `creditCards[i].movements` (evitar depender de los campos `@deprecated` `result.movements` y `result.balance`).
+- **Contratos v3 (no romper compatibilidad):** Los movimientos viven dentro de `accounts[i].movements` y `creditCards[i].movements`. No romper ni renombrar campos existentes de `ScrapeResult` sin versionado explícito.
 - **Funciones puras para parsers:** Separa la lógica de transformación/parseo del código de Puppeteer/Playwright para poder testearla en Vitest sin abrir Chrome.
 - **Formato y lint:** Todo archivo tocado debe pasar `biome check` y `tsc --noEmit` sin errores.
+- **Comentarios en código:**
+  - Usar JSDoc en interfaces y funciones exportadas.
+  - Los comentarios inline deben explicar el **por qué** (ej. peculiaridades del portal bancario, WAF o iframes), no repetir lo obvio del código.
+  - No dejar código comentado muerto ni datos reales en comentarios.
+- **Commits atómicos y Conventional Commits:**
+  - Un cambio lógico por commit (no mezclar formateo/refactors con bugfixes o features). Cada commit debe compilar y pasar tests.
+  - Primera línea en formato `<tipo>(<alcance opcional>): <descripción>` de máximo **72 caracteres** (validado automáticamente por `.husky/commit-msg` y en títulos de PR).
+  - En cambios no triviales, explicar en el cuerpo del commit **qué fallaba y por qué se eligió esa solución**.
 - **Documentación adicional:** Consulta `docs/architecture.md`, `docs/adding-a-bank.md` y `docs/testing.md`.

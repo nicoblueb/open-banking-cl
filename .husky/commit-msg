@@ -1,0 +1,32 @@
+#!/usr/bin/env sh
+COMMIT_MSG_FILE="$1"
+HEADER=$(head -n 1 "$COMMIT_MSG_FILE")
+
+# Allow automatic Merge and Revert commits
+if echo "$HEADER" | grep -qE '^(Merge |Revert ")'; then
+  exit 0
+fi
+
+PATTERN='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._/-]+\))?!?: .+'
+
+if ! echo "$HEADER" | grep -qE "$PATTERN"; then
+  echo "❌ Mensaje de commit inválido:"
+  echo "   $HEADER"
+  echo ""
+  echo "Usa formato Conventional Commits: <tipo>(<alcance opcional>): <descripción>"
+  echo "Tipos: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert"
+  echo ""
+  echo "Ejemplos válidos:"
+  echo "  feat(santander): extract credit card limits"
+  echo "  fix(falabella): update login modal selector"
+  echo "  docs: add testing guide"
+  exit 1
+fi
+
+HEADER_LEN=$(printf '%s' "$HEADER" | wc -c | tr -d ' ')
+if [ "$HEADER_LEN" -gt 72 ]; then
+  echo "❌ La primera línea del commit supera los 72 caracteres ($HEADER_LEN):"
+  echo "   $HEADER"
+  echo "Resume el título en ≤ 72 caracteres y agrega detalles en el cuerpo del commit."
+  exit 1
+fi
