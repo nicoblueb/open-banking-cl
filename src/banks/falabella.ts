@@ -21,6 +21,7 @@ import {
   normalizeInstallments,
   normalizeOwner,
   parseChileanAmount,
+  standardizeScrapeResult,
 } from "../utils.js";
 
 // ─── Constants ───────────────────────────────────────────────────
@@ -336,7 +337,7 @@ async function scrapeAccountMovements(
 
   // Extract balance
   let balance: number | undefined;
-  if (movements.length > 0 && movements[0].balance > 0) {
+  if (movements.length > 0 && (movements[0].balance ?? 0) > 0) {
     balance = movements[0].balance;
   }
   if (balance === undefined) {
@@ -1190,7 +1191,7 @@ async function scrapeFalabella(options: ScraperOptions): Promise<ScrapeResult> {
       /* best effort */
     }
 
-    return {
+    return standardizeScrapeResult({
       success: true,
       bank,
       accounts: [
@@ -1203,7 +1204,7 @@ async function scrapeFalabella(options: ScraperOptions): Promise<ScrapeResult> {
       creditCards: [creditCard],
       screenshot: ss,
       debug: debugLog.join("\n"),
-    };
+    });
   } catch (error) {
     return {
       success: false,

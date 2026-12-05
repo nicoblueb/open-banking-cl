@@ -23,17 +23,17 @@ export interface BankMovement {
   description: string;
   /** Monto: positivo = abono (depósito), negativo = cargo (gasto) */
   amount: number;
-  /** Saldo después del movimiento */
-  balance: number;
+  /** Saldo después del movimiento (presente en cuentas; omitido en tarjetas de crédito) */
+  balance?: number;
   /** Origen: cuenta corriente, TC no facturada, TC facturada */
   source: MovementSource;
   /** Titular o adicional de la tarjeta */
   owner?: CardOwner;
-  /** Identificador de la tarjeta (ej: "****8335") — útil cuando hay múltiples tarjetas */
+  /** Identificador de la tarjeta (ej: "****8335") — se agrega al aplanar movimientos (--movements) */
   card?: string;
-  /** Cuotas (ej: "01/01", "02/06") */
+  /** Cuotas reales cuando hay más de 1 cuota (ej: "02/06"); se omite para 1 cuota o pagos */
   installments?: string;
-  /** Monto total de la compra (distinto de amount cuando es en cuotas) */
+  /** Monto total de la compra en cuotas (solo cuando difiere de |amount|) */
   totalAmount?: number;
 }
 

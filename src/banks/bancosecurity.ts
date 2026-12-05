@@ -596,7 +596,7 @@ async function scrapeBancoSecurity(
   await doSave(page, "05-final");
 
   let balance: number | undefined;
-  if (movements.length > 0 && movements[0].balance > 0) balance = movements[0].balance;
+  if (movements.length > 0 && (movements[0].balance ?? 0) > 0) balance = movements[0].balance;
 
   return {
     success: true,

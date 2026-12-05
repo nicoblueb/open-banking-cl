@@ -978,7 +978,8 @@ async function scrapeScotiabank(
   progress(`Listo — ${deduplicated.length} movimientos totales`);
 
   let balance: number | undefined;
-  if (deduplicated.length > 0 && deduplicated[0].balance > 0) balance = deduplicated[0].balance;
+  if (deduplicated.length > 0 && (deduplicated[0].balance ?? 0) > 0)
+    balance = deduplicated[0].balance;
   if (balance === undefined) {
     balance = await page.evaluate(() => {
       const bodyText = document.body?.innerText || "";

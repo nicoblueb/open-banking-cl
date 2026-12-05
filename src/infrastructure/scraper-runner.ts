@@ -1,5 +1,5 @@
 import type { ScrapeResult, ScraperOptions } from "../types.js";
-import { logout } from "../utils.js";
+import { logout, standardizeScrapeResult } from "../utils.js";
 import { type BrowserOptions, type BrowserSession, launchBrowser } from "./browser.js";
 
 export type ScrapeFn = (session: BrowserSession, options: ScraperOptions) => Promise<ScrapeResult>;
@@ -38,7 +38,7 @@ export async function runScraper(
       !!saveScreenshots,
     );
 
-    return await scrapeFn(session, options);
+    return standardizeScrapeResult(await scrapeFn(session, options));
   } catch (error) {
     return {
       success: false,
