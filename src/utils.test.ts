@@ -265,4 +265,30 @@ describe("standardizeScrapeResult", () => {
       source: MOVEMENT_SOURCE.credit_card_unbilled,
     });
   });
+
+  it("guarantees accounts and creditCards arrays and collapses extra whitespace on successful results", () => {
+    const res = standardizeScrapeResult({
+      success: true,
+      bank: "bestado",
+      accounts: [
+        {
+          label: "CuentaRUT",
+          balance: 10000,
+          movements: [
+            {
+              date: "2026-12-01",
+              description: "  COMPRA   LOCAL  ",
+              amount: -2500,
+              balance: 10000,
+              source: MOVEMENT_SOURCE.account,
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(res.accounts).toHaveLength(1);
+    expect(res.creditCards).toEqual([]);
+    expect(res.accounts?.[0].movements[0].description).toBe("COMPRA LOCAL");
+  });
 });
