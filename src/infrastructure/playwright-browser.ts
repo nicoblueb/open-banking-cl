@@ -9,15 +9,24 @@ export interface PlaywrightSession {
   debugLog: string[];
 }
 
+export interface PlaywrightLaunchConfig {
+  extraArgs?: string[];
+  /** Force visible Chrome window (e.g. BancoEstado) */
+  forceHeadful?: boolean;
+  /** Keep the installed Chrome's native User-Agent instead of overriding with DEFAULT_UA */
+  nativeUserAgent?: boolean;
+}
+
 /**
  * Launches a Playwright Chromium session sharing the same Chrome discovery,
  * sandbox defaults, and anti-automation setup as Puppeteer scrapers.
  */
 export async function launchPlaywrightBrowser(
   options: Pick<ScraperOptions, "chromePath" | "headful" | "onDebug">,
-  extraArgs: string[] = [],
+  config: string[] | PlaywrightLaunchConfig = [],
 ): Promise<PlaywrightSession> {
   const { chromePath, headful, onDebug } = options;
+  const resolved: PlaywrightLaunchConfig = Array.isArray(config) ? { extraArgs: config } : config;
   const debugLog: string[] = onDebug ? new DebugLog(onDebug) : [];
 
   const execPath = findChrome(chromePath);
@@ -31,13 +40,13 @@ export async function launchPlaywrightBrowser(
 
   const browser = await chromium.launch({
     executablePath: execPath,
-    headless: !headful,
-    args: buildChromeArgs(extraArgs),
+    headless: resolved.forceHeadful ? false : !headful,
+    args: buildChromeArgs(resolved.extraArgs ?? []),
   });
 
   const context = await browser.newContext({
     viewport: { width: 1280, height: 900 },
-    userAgent: DEFAULT_UA,
+    ...(resolved.nativeUserAgent ? {} : { userAgent: DEFAULT_UA }),
   });
 
   // Hide automation signals

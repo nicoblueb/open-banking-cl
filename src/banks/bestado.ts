@@ -1,15 +1,15 @@
-import type { Page } from "puppeteer-core";
-import { clickByText } from "../actions/navigation.js";
-import type { BrowserSession } from "../infrastructure/browser.js";
-import { runScraper } from "../infrastructure/scraper-runner.js";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import type { Browser, Page } from "playwright-core";
+import { launchPlaywrightBrowser } from "../infrastructure/playwright-browser.js";
 import type { BankMovement, BankScraper, ScrapeResult, ScraperOptions } from "../types.js";
 import { MOVEMENT_SOURCE } from "../types.js";
 import {
-  closePopups,
   deduplicateMovements,
   delay,
   normalizeDate,
   parseChileanAmount,
+  standardizeScrapeResult,
 } from "../utils.js";
 
 // ─── Bestado-specific constants ──────────────────────────────────
@@ -19,61 +19,74 @@ const LOGIN_URL =
 
 // ─── Bestado-specific helpers ────────────────────────────────────
 
-async function fillRut(page: Page, rut: string): Promise<boolean> {
-  const rutInput = await page.$("#rut");
-  if (!rutInput) return false;
+async function saveShot(
+  page: Page,
+  name: string,
+  enabled: boolean,
+  debugLog: string[],
+): Promise<void> {
+  if (!enabled) return;
+  const safeName = name.replace(/[/\\:*?"<>|]/g, "_");
+  const dir = path.resolve("screenshots");
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  await page.screenshot({ path: path.join(dir, `${safeName}.png`), fullPage: true });
+  debugLog.push(`  Screenshot saved: screenshots/${safeName}.png`);
+}
 
-  // Remove readonly before focusing so Angular accepts keyboard input reliably
+async function dismissHomeModals(page: Page): Promise<void> {
+  const selectors = [
+    ".msd-modalhome--container-content-close",
+    ".msd-modalhome--container .close",
+    ".msd-sideBar__container button.close",
+  ];
+  for (const selector of selectors) {
+    const loc = page.locator(selector).first();
+    if (await loc.isVisible({ timeout: 1000 }).catch(() => false)) {
+      await loc.click({ force: true }).catch(() => {});
+      await delay(500);
+    }
+  }
+}
+
+async function clickByText(page: Page, texts: string[]): Promise<boolean> {
+  for (const text of texts) {
+    const loc = page
+      .locator("a, button")
+      .filter({ hasText: new RegExp(text, "i") })
+      .first();
+    if (await loc.isVisible({ timeout: 1500 }).catch(() => false)) {
+      await loc.click().catch(() => {});
+      return true;
+    }
+  }
+  return false;
+}
+
+async function fillRut(page: Page, rut: string): Promise<boolean> {
+  const rutInput = page.locator("input#rut").first();
+  if (!(await rutInput.isVisible({ timeout: 5000 }).catch(() => false))) return false;
+
+  // Remove readonly before typing so Angular accepts keyboard input reliably
   await page.evaluate(() => {
-    const input = document.querySelector("#rut") as HTMLInputElement | null;
+    const input = document.getElementById("rut") as HTMLInputElement | null;
     if (input?.hasAttribute("readonly")) {
       input.removeAttribute("readonly");
     }
   });
   await delay(300);
 
-  await rutInput.click({ clickCount: 3 });
   const cleanRut = rut.replace(/[.-]/g, "");
-  await rutInput.type(cleanRut, { delay: 100 });
-
-  // Trigger Angular change detection
-  await page.evaluate(() => {
-    const input = document.querySelector("#rut") as HTMLInputElement | null;
-    if (input) {
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-      input.dispatchEvent(new Event("change", { bubbles: true }));
-    }
-  });
-
+  await rutInput.click();
+  await rutInput.pressSequentially(cleanRut, { delay: 110 });
   return true;
 }
 
-async function dismissHomeModals(page: Page): Promise<void> {
-  const selectors = [".msd-modalhome--container-content-close", ".msd-modalhome--container .close"];
-  for (const selector of selectors) {
-    const el = await page.$(selector);
-    if (el) {
-      await el.click().catch(() => {});
-      await delay(500);
-    }
-  }
-}
-
 async function fillPassword(page: Page, password: string): Promise<boolean> {
-  const passInput = await page.$("#pass");
-  if (!passInput) return false;
+  const passInput = page.locator("input#pass").first();
+  if (!(await passInput.isVisible({ timeout: 5000 }).catch(() => false))) return false;
 
-  await passInput.click({ clickCount: 3 });
-  await passInput.type(password, { delay: 80 });
-
-  await page.evaluate(() => {
-    const input = document.querySelector("#pass") as HTMLInputElement;
-    if (input) {
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-      input.dispatchEvent(new Event("change", { bubbles: true }));
-    }
-  });
-
+  await passInput.click();
+  await passInput.pressSequentially(password, { delay: 110 });
   return true;
 }
 
@@ -124,12 +137,12 @@ async function extractMovements(page: Page): Promise<BankMovement[]> {
       const rows = Array.from(table.querySelectorAll("tr"));
       if (rows.length < 2) continue;
 
-      let dateIdx = -1,
-        descIdx = -1,
-        amountIdx = -1,
-        saldoIdx = -1;
-      let cargoIdx = -1,
-        abonoIdx = -1;
+      let dateIdx = -1;
+      let descIdx = -1;
+      let amountIdx = -1;
+      let saldoIdx = -1;
+      let cargoIdx = -1;
+      let abonoIdx = -1;
       for (const row of rows) {
         const ths = row.querySelectorAll("th");
         if (ths.length >= 3) {
@@ -235,266 +248,269 @@ async function extractMovements(page: Page): Promise<BankMovement[]> {
 
 // ─── Main scrape function ────────────────────────────────────────
 
-async function scrapeBestado(
-  session: BrowserSession,
-  options: ScraperOptions,
-): Promise<ScrapeResult> {
-  const { rut, password, saveScreenshots: doScreenshots } = options;
-  const { onProgress } = options;
-  const { page, debugLog, screenshot: doSave } = session;
+async function scrapeBestado(options: ScraperOptions): Promise<ScrapeResult> {
+  const { rut, password, saveScreenshots: doScreenshots = false, onProgress } = options;
   const bank = "bestado";
   const progress = onProgress || (() => {});
 
-  // 1. Navigate
-  debugLog.push("1. Navigating to BancoEstado login...");
-  progress("Abriendo sitio del banco...");
-  await page.goto(LOGIN_URL, { waitUntil: "networkidle2", timeout: 30000 });
-  await delay(3000);
-  await closePopups(page);
-  await doSave(page, "01-homepage");
+  if (!rut || !password) {
+    return { success: false, bank, accounts: [], error: "Debes proveer RUT y clave." };
+  }
 
-  // 2. Wait for login form
-  debugLog.push("2. Waiting for login offcanvas...");
+  let browser: Browser | undefined;
+
   try {
-    await page.waitForSelector(".msd-custom-sidenav__container #rut", {
-      visible: true,
-      timeout: 15000,
+    // Use native Chrome User-Agent and visible window to avoid UA/platform mismatch
+    const session = await launchPlaywrightBrowser(options, {
+      forceHeadful: true,
+      nativeUserAgent: true,
     });
-  } catch {
-    await clickByText(page, ["ingresar", "banca en línea", "login"]);
+    browser = session.browser;
+    const { page, debugLog } = session;
+
+    // 1. Navigate
+    debugLog.push("1. Navigating to BancoEstado login...");
+    progress("Abriendo sitio del banco...");
+    await page.goto(LOGIN_URL, { waitUntil: "domcontentloaded", timeout: 60000 });
     await delay(3000);
-    await page.waitForSelector("#rut", { visible: true, timeout: 10000 });
-  }
-  await doSave(page, "02-login-form");
+    await saveShot(page, "01-homepage", doScreenshots, debugLog);
 
-  // 3-4. Fill credentials
-  debugLog.push("3. Filling RUT...");
-  progress("Ingresando RUT...");
-  if (!(await fillRut(page, rut))) {
-    const ss = await page.screenshot({ encoding: "base64" });
-    return {
-      success: false,
-      bank,
-      accounts: [],
-      error: "No se pudo llenar el RUT",
-      screenshot: ss as string,
-      debug: debugLog.join("\n"),
-    };
-  }
-
-  debugLog.push("4. Filling password...");
-  progress("Ingresando clave...");
-  if (!(await fillPassword(page, password))) {
-    const ss = await page.screenshot({ encoding: "base64" });
-    return {
-      success: false,
-      bank,
-      accounts: [],
-      error: "No se pudo llenar la clave",
-      screenshot: ss as string,
-      debug: debugLog.join("\n"),
-    };
-  }
-  await doSave(page, "03-credentials");
-
-  // Monitor /loginbff status to detect WAF (403) or backend login rejection explicitly
-  let loginBffStatus: number | null = null;
-  page.on("response", (res) => {
-    if (res.url().includes("/loginbff")) {
-      loginBffStatus = res.status();
+    // 2. Wait for login form
+    debugLog.push("2. Waiting for login offcanvas...");
+    try {
+      await page.locator("input#rut").first().waitFor({ state: "visible", timeout: 20000 });
+    } catch {
+      await clickByText(page, ["ingresar", "banca en línea", "login"]);
+      await delay(3000);
+      await page.locator("input#rut").first().waitFor({ state: "visible", timeout: 10000 });
     }
-  });
+    await saveShot(page, "02-login-form", doScreenshots, debugLog);
 
-  // 5. Submit
-  await dismissHomeModals(page);
-  debugLog.push("5. Submitting login...");
-  progress("Iniciando sesión...");
-  const submitBtn = await page.$("#btnLogin");
-  if (submitBtn) {
-    await submitBtn.click();
-  } else {
-    await page.evaluate(() => {
-      const form = document.querySelector("form");
-      if (form) form.dispatchEvent(new Event("submit", { bubbles: true }));
+    // 3-4. Fill credentials
+    debugLog.push("3. Filling RUT...");
+    progress("Ingresando RUT...");
+    if (!(await fillRut(page, rut))) {
+      const ss = (await page.screenshot()).toString("base64");
+      return {
+        success: false,
+        bank,
+        accounts: [],
+        error: "No se pudo llenar el RUT",
+        screenshot: ss,
+        debug: debugLog.join("\n"),
+      };
+    }
+
+    debugLog.push("4. Filling password...");
+    progress("Ingresando clave...");
+    if (!(await fillPassword(page, password))) {
+      const ss = (await page.screenshot()).toString("base64");
+      return {
+        success: false,
+        bank,
+        accounts: [],
+        error: "No se pudo llenar la clave",
+        screenshot: ss,
+        debug: debugLog.join("\n"),
+      };
+    }
+    await saveShot(page, "03-credentials", doScreenshots, debugLog);
+
+    // Monitor /loginbff status to detect WAF (403) or backend rejection explicitly
+    let loginBffStatus: number | null = null;
+    page.on("response", (res) => {
+      if (res.url().includes("/loginbff")) {
+        loginBffStatus = res.status();
+      }
     });
-  }
 
-  // Wait for login offcanvas to close or navigation to private portal
-  const panelClosed = await page
-    .waitForFunction(
-      () => {
-        const panel = document.getElementById("sidenavLoginApp");
-        const onPublic = window.location.pathname.includes("bancoestado-public");
-        return !onPublic || !panel || !panel.classList.contains("open-sidenav");
-      },
-      { timeout: 25000 },
-    )
-    .then(() => true)
-    .catch(() => false);
-
-  await delay(3000);
-  await closePopups(page);
-  await doSave(page, "04-post-login");
-
-  // Check login errors
-  const loginError = await page.evaluate(() => {
-    const errorKeywords = [
-      "contraseña",
-      "clave incorrecta",
-      "rut inválido",
-      "credenciales",
-      "bloqueado",
-      "intente nuevamente",
-      "reintente",
-    ];
-    const errorEls = document.querySelectorAll(
-      '[class*="error"], [class*="alert"], .input-messages',
-    );
-    for (const el of errorEls) {
-      const text = (el as HTMLElement).innerText?.trim().toLowerCase();
-      if (text && errorKeywords.some((kw) => text.includes(kw)))
-        return (el as HTMLElement).innerText?.trim();
+    // 5. Submit
+    await delay(1000);
+    await dismissHomeModals(page);
+    debugLog.push("5. Submitting login...");
+    progress("Iniciando sesión...");
+    const submitBtn = page.locator("button#btnLogin").first();
+    if (await submitBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
+      await submitBtn.click();
+    } else {
+      await page.keyboard.press("Enter");
     }
-    return null;
-  });
-  if (loginError) {
-    const ss = await page.screenshot({ encoding: "base64" });
-    return {
-      success: false,
-      bank,
-      accounts: [],
-      error: `Login fallido: ${loginError}`,
-      screenshot: ss as string,
-      debug: debugLog.join("\n"),
-    };
-  }
 
-  const stillOnPublicHome = page.url().includes("bancoestado-public");
-  if (!panelClosed || stillOnPublicHome || loginBffStatus === 403) {
-    const ss = await page.screenshot({ encoding: "base64" });
-    const reason =
-      loginBffStatus === 403
-        ? "BancoEstado bloqueó el login con HTTP 403 (Akamai WAF)."
-        : "No se pudo completar el inicio de sesión en BancoEstado (la sesión permaneció en el portal público).";
-    debugLog.push(`  Login failed: status=${loginBffStatus ?? "unknown"}, url=${page.url()}`);
-    return {
-      success: false,
-      bank,
-      accounts: [],
-      error: reason,
-      screenshot: ss as string,
-      debug: debugLog.join("\n"),
-    };
-  }
+    // Wait for login offcanvas to close or navigation to private portal
+    const panelClosed = await page
+      .waitForFunction(
+        () => {
+          const panel = document.getElementById("sidenavLoginApp");
+          const onPublic = window.location.pathname.includes("bancoestado-public");
+          return !onPublic || !panel || !panel.classList.contains("open-sidenav");
+        },
+        { timeout: 25000 },
+      )
+      .then(() => true)
+      .catch(() => false);
 
-  // Dismiss promo modals
-  await page.evaluate(() => {
-    const btns = document.querySelectorAll("button, a");
-    for (const btn of btns) {
-      const text = (btn as HTMLElement).innerText?.trim().toLowerCase();
-      if (text === "no por ahora" || text === "cerrar" || text === "×") {
-        (btn as HTMLElement).click();
-        break;
+    await delay(3000);
+    await saveShot(page, "04-post-login", doScreenshots, debugLog);
+
+    // Check visible login errors
+    const loginError = await page.evaluate(() => {
+      const errorKeywords = [
+        "contraseña",
+        "clave incorrecta",
+        "rut inválido",
+        "credenciales",
+        "bloqueado",
+        "intente nuevamente",
+        "reintente",
+      ];
+      const errorEls = document.querySelectorAll(
+        '[class*="error"], [class*="alert"], .input-messages',
+      );
+      for (const el of errorEls) {
+        const text = (el as HTMLElement).innerText?.trim().toLowerCase();
+        if (text && errorKeywords.some((kw) => text.includes(kw))) {
+          return (el as HTMLElement).innerText?.trim();
+        }
       }
+      return null;
+    });
+    if (loginError) {
+      const ss = (await page.screenshot()).toString("base64");
+      return {
+        success: false,
+        bank,
+        accounts: [],
+        error: `Login fallido: ${loginError}`,
+        screenshot: ss,
+        debug: debugLog.join("\n"),
+      };
     }
-  });
-  await delay(1000);
 
-  const postLoginUrl = new URL(page.url());
-  debugLog.push(`  Login OK! URL: ${postLoginUrl.origin}${postLoginUrl.pathname}`);
-  progress("Sesión iniciada correctamente");
+    const stillOnPublicHome = page.url().includes("bancoestado-public");
+    if (!panelClosed || stillOnPublicHome || loginBffStatus === 403) {
+      const ss = (await page.screenshot()).toString("base64");
+      const reason =
+        loginBffStatus === 403
+          ? "BancoEstado bloqueó el login con HTTP 403 (Akamai WAF)."
+          : "No se pudo completar el inicio de sesión en BancoEstado (la sesión permaneció en el portal público).";
+      debugLog.push(`  Login failed: status=${loginBffStatus ?? "unknown"}, url=${page.url()}`);
+      return {
+        success: false,
+        bank,
+        accounts: [],
+        error: reason,
+        screenshot: ss,
+        debug: debugLog.join("\n"),
+      };
+    }
 
-  // 6. Balance
-  debugLog.push("6. Extracting CuentaRUT balance...");
-  progress("Extrayendo saldo CuentaRUT...");
-  const balance = await extractBalanceFromDashboard(page, debugLog);
-  await doSave(page, "05-dashboard");
+    // Dismiss post-login promo modals
+    await dismissHomeModals(page);
+    await delay(1000);
 
-  // 7. Navigate to movements
-  debugLog.push("7. Navigating to CuentaRUT movements...");
-  progress("Navegando a movimientos CuentaRUT...");
-  const navigated = await page.evaluate(() => {
-    const links = document.querySelectorAll("a, button");
-    for (const el of links) {
-      const text = (el as HTMLElement).innerText?.trim().toLowerCase();
-      if (
-        text === "ir a movimientos" ||
-        text === "ver movimientos" ||
-        text === "ver más movimientos"
-      ) {
-        (el as HTMLElement).click();
-        return text;
+    const postLoginUrl = new URL(page.url());
+    debugLog.push(`  Login OK! URL: ${postLoginUrl.origin}${postLoginUrl.pathname}`);
+    progress("Sesión iniciada correctamente");
+
+    // 6. Balance
+    debugLog.push("6. Extracting CuentaRUT balance...");
+    progress("Extrayendo saldo CuentaRUT...");
+    const balance = await extractBalanceFromDashboard(page, debugLog);
+    await saveShot(page, "05-dashboard", doScreenshots, debugLog);
+
+    // 7. Navigate to movements
+    debugLog.push("7. Navigating to CuentaRUT movements...");
+    progress("Navegando a movimientos CuentaRUT...");
+    const navigated = await page.evaluate(() => {
+      const links = document.querySelectorAll("a, button");
+      for (const el of links) {
+        const text = (el as HTMLElement).innerText?.trim().toLowerCase();
+        if (
+          text === "ir a movimientos" ||
+          text === "ver movimientos" ||
+          text === "ver más movimientos"
+        ) {
+          (el as HTMLElement).click();
+          return text;
+        }
       }
-    }
-    return null;
-  });
+      return null;
+    });
 
-  if (navigated) {
-    debugLog.push(`  Clicked: "${navigated}"`);
-    await delay(5000);
-    await closePopups(page);
-  } else {
-    // Sidebar fallback
-    const sidebarClicked = await clickByText(page, ["cuentas"]);
-    if (sidebarClicked) {
+    if (navigated) {
+      debugLog.push(`  Clicked: "${navigated}"`);
+      await delay(5000);
+      await dismissHomeModals(page);
+    } else if (await clickByText(page, ["cuentas"])) {
       await delay(2000);
       await clickByText(page, ["cuentarut", "cuenta rut", "movimientos", "cartola"]);
       await delay(5000);
-      await closePopups(page);
+      await dismissHomeModals(page);
+    }
+
+    await saveShot(page, "06-movements-page", doScreenshots, debugLog);
+
+    // 8. Extract movements with pagination
+    debugLog.push("8. Extracting movements...");
+    progress("Extrayendo movimientos...");
+    const movements = await extractMovements(page);
+
+    for (let i = 0; i < 10; i++) {
+      const hasMore = await page.evaluate(() => {
+        const btns = document.querySelectorAll("button, a");
+        for (const btn of btns) {
+          const text = (btn as HTMLElement).innerText?.trim().toLowerCase();
+          const el = btn as HTMLButtonElement;
+          if (
+            (text === "siguiente" ||
+              text === "ver más" ||
+              text === "cargar más" ||
+              text.includes("›")) &&
+            !el.disabled
+          ) {
+            el.click();
+            return true;
+          }
+        }
+        return false;
+      });
+      if (!hasMore) break;
+      debugLog.push(`  Pagination: page ${i + 2}`);
+      await delay(3000);
+      const more = await extractMovements(page);
+      if (more.length === 0) break;
+      movements.push(...more);
+    }
+
+    const deduplicated = deduplicateMovements(movements);
+    debugLog.push(`  Total: ${deduplicated.length} unique movements`);
+    progress(`Listo — ${deduplicated.length} movimientos totales`);
+
+    await saveShot(page, "07-final", doScreenshots, debugLog);
+    const ss = doScreenshots
+      ? (await page.screenshot({ fullPage: true })).toString("base64")
+      : undefined;
+
+    return standardizeScrapeResult({
+      success: true,
+      bank,
+      accounts: [{ label: "CuentaRUT", balance, movements: deduplicated }],
+      creditCards: [],
+      screenshot: ss,
+      debug: debugLog.join("\n"),
+    });
+  } catch (error) {
+    return {
+      success: false,
+      bank,
+      accounts: [],
+      error: `Error del scraper: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  } finally {
+    if (browser) {
+      await browser.close().catch(() => {});
     }
   }
-
-  await doSave(page, "06-movements-page");
-
-  // 8. Extract movements with pagination
-  debugLog.push("8. Extracting movements...");
-  progress("Extrayendo movimientos...");
-  const movements = await extractMovements(page);
-
-  for (let i = 0; i < 10; i++) {
-    const hasMore = await page.evaluate(() => {
-      const btns = document.querySelectorAll("button, a");
-      for (const btn of btns) {
-        const text = (btn as HTMLElement).innerText?.trim().toLowerCase();
-        const el = btn as HTMLButtonElement;
-        if (
-          (text === "siguiente" ||
-            text === "ver más" ||
-            text === "cargar más" ||
-            text.includes("›")) &&
-          !el.disabled
-        ) {
-          el.click();
-          return true;
-        }
-      }
-      return false;
-    });
-    if (!hasMore) break;
-    debugLog.push(`  Pagination: page ${i + 2}`);
-    await delay(3000);
-    const more = await extractMovements(page);
-    if (more.length === 0) break;
-    movements.push(...more);
-  }
-
-  const deduplicated = deduplicateMovements(movements);
-  debugLog.push(`  Total: ${deduplicated.length} unique movements`);
-  progress(`Listo — ${deduplicated.length} movimientos totales`);
-
-  await doSave(page, "07-final");
-  const ss = doScreenshots
-    ? ((await page.screenshot({ encoding: "base64" })) as string)
-    : undefined;
-
-  return {
-    success: true,
-    bank,
-    accounts: [{ label: "CuentaRUT", balance, movements: deduplicated }],
-    creditCards: [],
-    screenshot: ss,
-    debug: debugLog.join("\n"),
-  };
 }
 
 // ─── Export ──────────────────────────────────────────────────────
@@ -503,7 +519,7 @@ const bestado: BankScraper = {
   id: "bestado",
   name: "Banco Estado",
   url: "https://www.bancoestado.cl",
-  scrape: (options) => runScraper("bestado", options, { forceHeadful: true }, scrapeBestado),
+  scrape: scrapeBestado,
 };
 
 export default bestado;
