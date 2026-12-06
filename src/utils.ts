@@ -221,7 +221,7 @@ export function standardizeCreditCardMovement(m: BankMovement): BankMovement {
 
   return {
     date: normalizeDate(m.date),
-    description: m.description,
+    description: m.description.replace(/\s+/g, " ").trim(),
     amount: m.amount,
     ...(m.balance ? { balance: m.balance } : {}),
     source: m.source,
@@ -232,32 +232,28 @@ export function standardizeCreditCardMovement(m: BankMovement): BankMovement {
 }
 
 /**
- * Estandariza un ScrapeResult completo para garantizar formato homogéneo entre bancos.
+ * Estandariza un ScrapeResult completo para garantizar formato homogéneo entre todos los bancos:
+ * siempre expone `accounts` y `creditCards` como arrays en resultados exitosos y normaliza movimientos.
  */
 export function standardizeScrapeResult(result: ScrapeResult): ScrapeResult {
+  const accounts = (result.accounts ?? []).map((account) => ({
+    ...account,
+    movements: account.movements.map((m) => ({
+      ...m,
+      date: normalizeDate(m.date),
+      description: m.description.replace(/\s+/g, " ").trim(),
+    })),
+  }));
+
+  const creditCards = (result.creditCards ?? []).map((card) => ({
+    ...card,
+    ...(card.movements ? { movements: card.movements.map(standardizeCreditCardMovement) } : {}),
+  }));
+
   return {
     ...result,
-    ...(result.accounts
-      ? {
-          accounts: result.accounts.map((account) => ({
-            ...account,
-            movements: account.movements.map((m) => ({
-              ...m,
-              date: normalizeDate(m.date),
-            })),
-          })),
-        }
-      : {}),
-    ...(result.creditCards
-      ? {
-          creditCards: result.creditCards.map((card) => ({
-            ...card,
-            ...(card.movements
-              ? { movements: card.movements.map(standardizeCreditCardMovement) }
-              : {}),
-          })),
-        }
-      : {}),
+    accounts,
+    ...(result.success ? { creditCards } : result.creditCards ? { creditCards } : {}),
   };
 }
 

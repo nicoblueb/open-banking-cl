@@ -23,28 +23,22 @@ async function fillRut(page: Page, rut: string): Promise<boolean> {
   const rutInput = await page.$("#rut");
   if (!rutInput) return false;
 
-  await rutInput.click();
-  await delay(500);
-
-  // Angular removes readonly on focus — force-remove if still present
-  const isReadonly = await page.evaluate(() => {
-    const input = document.querySelector("#rut") as HTMLInputElement;
+  // Remove readonly before focusing so Angular accepts keyboard input reliably
+  await page.evaluate(() => {
+    const input = document.querySelector("#rut") as HTMLInputElement | null;
     if (input?.hasAttribute("readonly")) {
       input.removeAttribute("readonly");
-      input.focus();
-      return true;
     }
-    return false;
   });
-  if (isReadonly) await delay(300);
+  await delay(300);
 
   await rutInput.click({ clickCount: 3 });
   const cleanRut = rut.replace(/[.-]/g, "");
-  await rutInput.type(cleanRut, { delay: 80 });
+  await rutInput.type(cleanRut, { delay: 100 });
 
   // Trigger Angular change detection
   await page.evaluate(() => {
-    const input = document.querySelector("#rut") as HTMLInputElement;
+    const input = document.querySelector("#rut") as HTMLInputElement | null;
     if (input) {
       input.dispatchEvent(new Event("input", { bubbles: true }));
       input.dispatchEvent(new Event("change", { bubbles: true }));
@@ -52,6 +46,17 @@ async function fillRut(page: Page, rut: string): Promise<boolean> {
   });
 
   return true;
+}
+
+async function dismissHomeModals(page: Page): Promise<void> {
+  const selectors = [".msd-modalhome--container-content-close", ".msd-modalhome--container .close"];
+  for (const selector of selectors) {
+    const el = await page.$(selector);
+    if (el) {
+      await el.click().catch(() => {});
+      await delay(500);
+    }
+  }
 }
 
 async function fillPassword(page: Page, password: string): Promise<boolean> {
@@ -292,7 +297,16 @@ async function scrapeBestado(
   }
   await doSave(page, "03-credentials");
 
+  // Monitor /loginbff status to detect WAF (403) or backend login rejection explicitly
+  let loginBffStatus: number | null = null;
+  page.on("response", (res) => {
+    if (res.url().includes("/loginbff")) {
+      loginBffStatus = res.status();
+    }
+  });
+
   // 5. Submit
+  await dismissHomeModals(page);
   debugLog.push("5. Submitting login...");
   progress("Iniciando sesión...");
   const submitBtn = await page.$("#btnLogin");
@@ -305,11 +319,19 @@ async function scrapeBestado(
     });
   }
 
-  try {
-    await page.waitForNavigation({ waitUntil: "networkidle2", timeout: 30000 });
-  } catch {
-    await delay(5000);
-  }
+  // Wait for login offcanvas to close or navigation to private portal
+  const panelClosed = await page
+    .waitForFunction(
+      () => {
+        const panel = document.getElementById("sidenavLoginApp");
+        const onPublic = window.location.pathname.includes("bancoestado-public");
+        return !onPublic || !panel || !panel.classList.contains("open-sidenav");
+      },
+      { timeout: 25000 },
+    )
+    .then(() => true)
+    .catch(() => false);
+
   await delay(3000);
   await closePopups(page);
   await doSave(page, "04-post-login");
@@ -342,6 +364,24 @@ async function scrapeBestado(
       bank,
       accounts: [],
       error: `Login fallido: ${loginError}`,
+      screenshot: ss as string,
+      debug: debugLog.join("\n"),
+    };
+  }
+
+  const stillOnPublicHome = page.url().includes("bancoestado-public");
+  if (!panelClosed || stillOnPublicHome || loginBffStatus === 403) {
+    const ss = await page.screenshot({ encoding: "base64" });
+    const reason =
+      loginBffStatus === 403
+        ? "BancoEstado bloqueó el login con HTTP 403 (Akamai WAF)."
+        : "No se pudo completar el inicio de sesión en BancoEstado (la sesión permaneció en el portal público).";
+    debugLog.push(`  Login failed: status=${loginBffStatus ?? "unknown"}, url=${page.url()}`);
+    return {
+      success: false,
+      bank,
+      accounts: [],
+      error: reason,
       screenshot: ss as string,
       debug: debugLog.join("\n"),
     };
@@ -450,7 +490,8 @@ async function scrapeBestado(
   return {
     success: true,
     bank,
-    accounts: [{ balance, movements: deduplicated }],
+    accounts: [{ label: "CuentaRUT", balance, movements: deduplicated }],
+    creditCards: [],
     screenshot: ss,
     debug: debugLog.join("\n"),
   };
