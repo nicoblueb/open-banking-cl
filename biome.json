@@ -11,6 +11,7 @@
       "package.json",
       "tsconfig.json",
       "tsup.config.ts",
+      "vitest.config.ts",
       "biome.json",
       "!!**/dist"
     ]
