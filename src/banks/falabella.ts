@@ -1,7 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
-import { type Browser, chromium, type Page } from "playwright-core";
-import { buildChromeArgs } from "../infrastructure/browser.js";
+import type { Browser, Page } from "playwright-core";
+import { launchPlaywrightBrowser } from "../infrastructure/playwright-browser.js";
 import type {
   BankMovement,
   BankScraper,
@@ -12,11 +12,9 @@ import type {
 } from "../types.js";
 import { MOVEMENT_SOURCE } from "../types.js";
 import {
-  DebugLog,
   deduplicateAcrossSources,
   deduplicateMovements,
   delay,
-  findChrome,
   monthYearLabel,
   normalizeDate,
   normalizeInstallments,
@@ -32,42 +30,6 @@ const MAX_PAGES = 20;
 const CMR_WAIT_MS = 30_000;
 
 // ─── Browser helpers ─────────────────────────────────────────────
-
-async function launchPlaywright(
-  options: ScraperOptions,
-): Promise<{ browser: Browser; page: Page; debugLog: string[] }> {
-  const { chromePath, headful, onDebug } = options;
-  const debugLog: string[] = onDebug ? new DebugLog(onDebug) : [];
-
-  const execPath = findChrome(chromePath);
-  if (!execPath) {
-    throw new Error(
-      "No se encontró Chrome/Chromium. Instala Google Chrome o pasa chromePath.\n" +
-        "  Ubuntu/Debian: sudo apt install google-chrome-stable\n" +
-        "  macOS: brew install --cask google-chrome",
-    );
-  }
-
-  const browser = await chromium.launch({
-    executablePath: execPath,
-    headless: !headful,
-    args: buildChromeArgs(["--disable-notifications"]),
-  });
-
-  const context = await browser.newContext({
-    viewport: { width: 1280, height: 900 },
-    userAgent:
-      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-  });
-
-  // Hide automation signals
-  await context.addInitScript(() => {
-    Object.defineProperty(navigator, "webdriver", { get: () => false });
-  });
-
-  const page = await context.newPage();
-  return { browser, page, debugLog };
-}
 
 async function screenshotIfEnabled(
   page: Page,
@@ -1115,7 +1077,7 @@ async function scrapeFalabella(options: ScraperOptions): Promise<ScrapeResult> {
   let browser: Browser | undefined;
 
   try {
-    const session = await launchPlaywright(options);
+    const session = await launchPlaywrightBrowser(options, ["--disable-notifications"]);
     browser = session.browser;
     const { page, debugLog } = session;
 
