@@ -21,13 +21,25 @@ export interface BrowserSession {
 }
 
 const DEFAULT_ARGS = [
-  "--no-sandbox",
-  "--disable-setuid-sandbox",
   "--disable-dev-shm-usage",
   "--disable-gpu",
   "--window-size=1280,900",
   "--disable-blink-features=AutomationControlled",
 ];
+
+const NO_SANDBOX_ARGS = ["--no-sandbox", "--disable-setuid-sandbox"];
+
+/**
+ * Builds Chrome launch arguments with sandbox enabled by default.
+ * Set CHROME_NO_SANDBOX=1 (e.g. inside unprivileged Docker containers) to opt out.
+ */
+export function buildChromeArgs(
+  extraArgs: string[] = [],
+  env: Record<string, string | undefined> = process.env,
+): string[] {
+  const noSandbox = env.CHROME_NO_SANDBOX === "1" || env.CHROME_NO_SANDBOX === "true";
+  return [...DEFAULT_ARGS, ...(noSandbox ? NO_SANDBOX_ARGS : []), ...extraArgs];
+}
 
 const DEFAULT_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -81,7 +93,7 @@ export async function launchBrowser(
   const browser = await puppeteer.launch({
     executablePath,
     headless: forceHeadful ? false : !headful,
-    args: [...DEFAULT_ARGS, ...(extraArgs || [])],
+    args: buildChromeArgs(extraArgs),
   });
 
   const page = await browser.newPage();

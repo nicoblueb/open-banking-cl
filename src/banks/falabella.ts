@@ -1,6 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import { type Browser, chromium, type Page } from "playwright-core";
+import { buildChromeArgs } from "../infrastructure/browser.js";
 import type {
   BankMovement,
   BankScraper,
@@ -50,14 +51,7 @@ async function launchPlaywright(
   const browser = await chromium.launch({
     executablePath: execPath,
     headless: !headful,
-    args: [
-      "--no-sandbox",
-      "--disable-setuid-sandbox",
-      "--disable-dev-shm-usage",
-      "--disable-gpu",
-      "--disable-blink-features=AutomationControlled",
-      "--disable-notifications",
-    ],
+    args: buildChromeArgs(["--disable-notifications"]),
   });
 
   const context = await browser.newContext({
