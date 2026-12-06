@@ -14,20 +14,21 @@ Scrapers open source para bancos chilenos en TypeScript (basado en [kaihv/open-b
 
 ## Bancos soportados
 
-| Banco                             | ID           | Estado       |
-| --------------------------------- | ------------ | ------------ |
-| Banco Falabella (cuenta + CMR TC) | `falabella`  | ✅ Funcional |
-| Banco BICE                        | `bice`       | ✅ Funcional |
-| Banco Santander                   | `santander`  | ✅ Funcional |
-| Banco Edwards                     | `edwards`    | ✅ Funcional |
-| Scotiabank                        | `scotiabank` | ✅ Funcional |
-| Banco de Chile                    | `bchile`     | ✅ Funcional |
-| BCI                               | `bci`        | ✅ Funcional |
-| Itaú                              | `itau`       | ✅ Funcional |
-| Banco Estado (CuentaRUT)          | `bestado`    | ✅ Funcional |
-| Tarjeta Cencosud                  | `cencosud`   | ✅ Funcional |
+| Banco                                    | ID              | Estado             | Notas                                                        |
+| ---------------------------------------- | --------------- | ------------------ | ------------------------------------------------------------ |
+| Banco Santander                          | `santander`     | ✅ Verificado      | Múltiples cuentas, múltiples TC, cupos CLP/USD y movimientos |
+| Banco Falabella (cuenta + CMR TC)        | `falabella`     | ✅ Verificado      | Cuenta corriente, CMR, cupos, facturación y movimientos      |
+| Banco Estado (CuentaRUT)                 | `bestado`       | ✅ Verificado      | CuentaRUT (requiere `headful` o `xvfb-run` en Linux sin GUI) |
+| Banco BICE                               | `bice`          | ⚠️ Sin verificar   | Heredado del repo original; pendiente prueba en vivo         |
+| Banco de Chile                           | `bchile`        | ⚠️ Sin verificar   | Heredado del repo original; pendiente prueba en vivo         |
+| Banco Edwards                            | `edwards`       | ⚠️ Sin verificar   | Heredado del repo original; pendiente prueba en vivo         |
+| Banco Security                           | `bancosecurity` | ⚠️ Sin verificar   | Heredado del repo original; pendiente prueba en vivo         |
+| BCI                                      | `bci`           | ⚠️ Sin verificar   | Heredado del repo original; pendiente prueba en vivo         |
+| Itaú                                     | `itau`          | ⚠️ Sin verificar   | Heredado del repo original; pendiente prueba en vivo         |
+| Scotiabank                               | `scotiabank`    | ⚠️ Sin verificar   | Heredado del repo original; pendiente prueba en vivo         |
+| Tarjeta Cencosud                         | `cencosud`      | ⚠️ Sin verificar   | Heredado del repo original; pendiente prueba en vivo         |
 
-**¿Tu banco no está?** → [Contribuir](#contribuir)
+> **¿Tienes cuenta en alguno de los bancos "Sin verificar" o quieres sumar otro?** Pruébalo en local y abre un issue o PR → [Contribuir](#contribuir)
 
 ## Requisitos
 
