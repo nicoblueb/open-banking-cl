@@ -1,14 +1,9 @@
-import type { Frame, Page } from "puppeteer-core";
+import type { Page } from "puppeteer-core";
 import { extractBalance } from "../actions/balance.js";
 import { clickTcTab, extractCreditCardMovements } from "../actions/credit-card.js";
 import { extractAccountMovements } from "../actions/extraction.js";
-import { clickSubmit, detectLoginError, fillPassword, fillRut } from "../actions/login.js";
-import {
-  clickByText,
-  clickSidebarItem,
-  clickWidget,
-  dismissBanners,
-} from "../actions/navigation.js";
+import { detectLoginError } from "../actions/login.js";
+import { clickSidebarItem, clickWidget } from "../actions/navigation.js";
 import { paginateAndExtract } from "../actions/pagination.js";
 import { detect2FA, waitFor2FA } from "../actions/two-factor.js";
 import type { BrowserSession } from "../infrastructure/browser.js";
@@ -34,6 +29,7 @@ import {
 // ─── Santander-specific constants ────────────────────────────────────
 
 const BANK_URL = "https://banco.santander.cl/personas";
+const LOGIN_URL = new URL("https://mibanco.santander.cl/stc/login");
 
 // ─── API endpoint prefixes ───────────────────────────────────────
 const SANTANDER_CHECKING_API_PREFIX =
@@ -176,19 +172,7 @@ const SIDEBAR = {
   maxX: 300,
 };
 
-const LOGIN_SELECTORS = {
-  rutSelectors: ["#rut"],
-  passwordSelectors: ["#pass"],
-  rutFormat: "clean" as const,
-};
-
-const TWO_FACTOR_CONFIG = {
-  timeoutEnvVar: "SANTANDER_2FA_TIMEOUT_SEC",
-  frameFn: async (page: Page) => {
-    const handle = await page.$("iframe#login-frame");
-    return handle ? await handle.contentFrame() : null;
-  },
-};
+const TWO_FACTOR_CONFIG = { timeoutEnvVar: "SANTANDER_2FA_TIMEOUT_SEC" };
 
 const CREDIT_CARD_SLIDES = "lib-carousel .swiper-slide";
 
@@ -196,9 +180,28 @@ const CREDIT_CARD_SLIDES = "lib-carousel .swiper-slide";
 
 type MovementAccount = { index: number; label: string };
 
-async function getLoginFrame(page: Page): Promise<Frame | null> {
-  const handle = await page.$("iframe#login-frame");
-  return handle ? await handle.contentFrame() : null;
+/** Submits the RUT and the password on their respective Santander screens. */
+export async function submitSantanderLogin(
+  page: Page,
+  rut: string,
+  password: string,
+): Promise<void> {
+  const steps = [
+    { selector: "#user", value: rut.replace(/[.-]/g, ""), button: "Continuar" },
+    { selector: '#password[type="password"]', value: password, button: "Ingresar" },
+  ];
+
+  for (const { selector, value, button } of steps) {
+    const input = await page.waitForSelector(selector, { visible: true, timeout: 15000 });
+    if (!input || new URL(page.url()).origin !== LOGIN_URL.origin) {
+      throw new Error("No se pudo verificar el formulario de acceso de Santander.");
+    }
+    await input.type(value, { delay: 45 });
+    await page
+      .locator(`::-p-xpath(//button[normalize-space(.)="${button}"])`)
+      .setTimeout(15000)
+      .click();
+  }
 }
 
 /**
@@ -488,137 +491,63 @@ async function scrapeSantander(
     { id: "santander-credit-card-billed", urlPrefix: SANTANDER_CC_BILLED_API_PREFIX },
   ]);
 
-  // 1. Navigate
-  debugLog.push("1. Navigating to Santander...");
+  // The homepage opens this URL in a new tab. Using the session page keeps API interception active.
   progress("Abriendo sitio del banco...");
-  await page.goto(BANK_URL, { waitUntil: "networkidle2", timeout: 30000 });
-  await delay(2000);
-  await dismissBanners(page);
-  await doSave(page, "01-homepage");
-
-  // 2. Open login
-  debugLog.push("2. Opening login form...");
-  const loginOpened =
-    (await page
-      .$eval("#btnIngresar", (el) => {
-        (el as HTMLElement).click();
-        return true;
-      })
-      .catch(() => false)) ||
-    (await clickByText(page, [
-      "ingresar",
-      "acceso clientes",
-      "banco en linea",
-      "iniciar sesión",
-      "iniciar sesion",
-    ]));
-
-  if (!loginOpened) {
-    const ss = await page.screenshot({ encoding: "base64" });
-    return {
-      success: false,
-      bank,
-      accounts: [],
-      error: "No se encontró el botón de ingreso.",
-      screenshot: ss as string,
-      debug: debugLog.join("\n"),
-    };
-  }
-
-  await delay(3500);
+  await page.goto(LOGIN_URL.href, { waitUntil: "domcontentloaded", timeout: 30000 });
   await doSave(page, "02-login");
 
-  // Detect login iframe
-  const loginFrame = await getLoginFrame(page);
-  const ctx = loginFrame || page;
-  if (loginFrame) {
-    debugLog.push("  Login iframe detectado.");
-  }
-
-  // Wait for login inputs
-  try {
-    await ctx.waitForSelector("#rut", { timeout: 15000 });
-    await ctx.waitForSelector("#pass", { timeout: 15000 });
-  } catch {
-    const ss = await page.screenshot({ encoding: "base64" });
-    return {
-      success: false,
-      bank,
-      accounts: [],
-      error: "No cargaron los campos de login (#rut/#pass).",
-      screenshot: ss as string,
-      debug: debugLog.join("\n"),
-    };
-  }
-
-  // 3-5. Login
-  debugLog.push("3. Filling RUT...");
-  progress("Ingresando RUT...");
-  const rutOk = await fillRut(ctx, rut, LOGIN_SELECTORS);
-  if (!rutOk) {
-    const ss = await page.screenshot({ encoding: "base64" });
-    return {
-      success: false,
-      bank,
-      accounts: [],
-      error: "No se encontró campo de RUT.",
-      screenshot: ss as string,
-      debug: debugLog.join("\n"),
-    };
-  }
-  await delay(3500);
-
-  debugLog.push("4. Filling password...");
-  const passOk = await fillPassword(ctx, password, LOGIN_SELECTORS);
-  if (!passOk) {
-    const ss = await page.screenshot({ encoding: "base64" });
-    return {
-      success: false,
-      bank,
-      accounts: [],
-      error: "No se encontró campo de clave.",
-      screenshot: ss as string,
-      debug: debugLog.join("\n"),
-    };
-  }
-  await delay(700);
-
-  debugLog.push("5. Submitting login...");
+  debugLog.push("Submitting Santander two-step login...");
   progress("Iniciando sesión...");
-  await clickSubmit(ctx, page, LOGIN_SELECTORS);
+  await submitSantanderLogin(page, rut, password);
   await delay(7000);
-  await doSave(page, "03-post-login");
 
   // 2FA check
   if (await detect2FA(page, TWO_FACTOR_CONFIG)) {
     const approved = await waitFor2FA(page, debugLog, TWO_FACTOR_CONFIG);
-    await doSave(page, "03b-after-2fa");
     if (!approved) {
-      const ss = await page.screenshot({ encoding: "base64" });
       return {
         success: false,
         bank,
         accounts: [],
         error: "Timeout esperando aprobación de 2FA.",
-        screenshot: ss as string,
         debug: debugLog.join("\n"),
       };
     }
   }
 
-  // Login error check
-  const loginError = await detectLoginError(page, await getLoginFrame(page));
-  if (loginError) {
-    const ss = await page.screenshot({ encoding: "base64" });
+  // A submitted form can remain on the login page if Santander rejects the credentials.
+  const dashboard = await page
+    .waitForFunction(
+      (productSelectors) => {
+        const bankPage =
+          location.protocol === "https:" && location.hostname.endsWith(".santander.cl");
+        if (!bankPage || location.pathname.startsWith("/stc/login")) return false;
+        return (
+          !!document.querySelector(productSelectors) ||
+          Array.from(document.querySelectorAll("button, a, [role=button]")).some(
+            (element) =>
+              element.getClientRects().length > 0 &&
+              /^(cerrar sesi[oó]n|salir)$/i.test(element.textContent?.trim() ?? ""),
+          )
+        );
+      },
+      { timeout: 20000 },
+      [SIDEBAR.cuentas, SIDEBAR.tarjetas, "#cuentas", "#tarjetas-creditos"].join(", "),
+    )
+    .catch(() => null);
+  if (!dashboard) {
+    const loginError = await detectLoginError(page).catch(() => null);
     return {
       success: false,
       bank,
       accounts: [],
-      error: `Error del banco: ${loginError}`,
-      screenshot: ss as string,
+      error: loginError
+        ? "Santander mostró un error al iniciar sesión."
+        : "No cargó el sitio privado de Santander después del ingreso.",
       debug: debugLog.join("\n"),
     };
   }
+  await dashboard.dispose();
 
   debugLog.push("6. Login OK.");
   progress("Sesión iniciada correctamente");

@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import type { Page } from "puppeteer-core";
+import { describe, expect, it, vi } from "vitest";
 import { MOVEMENT_SOURCE } from "../types.js";
 import {
   buildSantanderAccountBalance,
@@ -9,7 +10,57 @@ import {
   parseSantanderAccountSlideLabel,
   parseSantanderCreditCardLimits,
   parseSantanderUsdAmount,
+  submitSantanderLogin,
 } from "./santander.js";
+
+describe("submitSantanderLogin", () => {
+  it("submits the RUT before the password field becomes available", async () => {
+    const actions: string[] = [];
+    const page = {
+      url: () => "https://mibanco.santander.cl/stc/login",
+      waitForSelector: vi.fn(async (selector: string) => {
+        actions.push(`wait ${selector}`);
+        return { type: async (value: string) => actions.push(`type ${value}`) };
+      }),
+      locator: vi.fn((selector: string) => ({
+        setTimeout: () => ({ click: async () => actions.push(`click ${selector}`) }),
+      })),
+    };
+
+    await submitSantanderLogin(page as unknown as Page, "11.111.111-1", "clave-demo");
+
+    expect(actions).toEqual([
+      "wait #user",
+      "type 111111111",
+      'click ::-p-xpath(//button[normalize-space(.)="Continuar"])',
+      'wait #password[type="password"]',
+      "type clave-demo",
+      'click ::-p-xpath(//button[normalize-space(.)="Ingresar"])',
+    ]);
+  });
+
+  it("withholds the password if the second step redirects outside the login origin", async () => {
+    const typeRut = vi.fn();
+    const typePassword = vi.fn();
+    const page = {
+      url: vi
+        .fn()
+        .mockReturnValueOnce("https://mibanco.santander.cl/stc/login")
+        .mockReturnValueOnce("https://example.com/login"),
+      waitForSelector: vi
+        .fn()
+        .mockResolvedValueOnce({ type: typeRut })
+        .mockResolvedValueOnce({ type: typePassword }),
+      locator: () => ({ setTimeout: () => ({ click: vi.fn() }) }),
+    };
+
+    await expect(
+      submitSantanderLogin(page as unknown as Page, "11111111-1", "clave-demo"),
+    ).rejects.toThrow("No se pudo verificar el formulario de acceso de Santander.");
+    expect(typeRut).toHaveBeenCalledOnce();
+    expect(typePassword).not.toHaveBeenCalled();
+  });
+});
 
 // ─── isSaldoInicial ──────────────────────────────────────────────
 
