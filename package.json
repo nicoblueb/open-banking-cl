@@ -68,15 +68,15 @@
   },
   "dependencies": {
     "dotenv": "^18.0.10",
-    "playwright-core": "^1.65.2",
+    "playwright-core": "^1.66.1",
     "puppeteer-core": "^24.43.1",
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.10",
-    "@types/node": "^26.6.11",
+    "@biomejs/biome": "^2.6.12",
+    "@types/node": "^26.6.12",
     "husky": "^9.1.7",
-    "lint-staged": "^17.6.3",
+    "lint-staged": "^17.7.1",
     "tsup": "^9.0.0",
     "typescript": "^5.9.3",
     "vitest": "^3.2.7"
